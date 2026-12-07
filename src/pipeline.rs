@@ -122,8 +122,9 @@ fn set_project(resource: &mut Option<Resource>, project: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opentelemetry_proto::tonic::common::v1::KeyValueList;
+    use opentelemetry_proto::tonic::common::v1::{ArrayValue, KeyValueList};
     use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
+    use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span, span::Event};
 
     fn s(v: &str) -> AnyValue {
         AnyValue {
@@ -173,6 +174,43 @@ mod tests {
         }
     }
 
+    fn int(v: i64) -> AnyValue {
+        AnyValue {
+            value: Some(Value::IntValue(v)),
+        }
+    }
+
+    /// One span with no resource. Attributes hold emails, an array, and an int.
+    fn trace_request() -> ExportTraceServiceRequest {
+        let array = AnyValue {
+            value: Some(Value::ArrayValue(ArrayValue {
+                values: vec![s("a carol@example.com b"), int(7)],
+            })),
+        };
+        let span = Span {
+            attributes: vec![
+                kv("user", s("dave@example.com")),
+                kv("list", array),
+                kv("count", int(42)),
+            ],
+            events: vec![Event {
+                attributes: vec![kv("who", s("erin@example.com"))],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        ExportTraceServiceRequest {
+            resource_spans: vec![ResourceSpans {
+                resource: None,
+                scope_spans: vec![ScopeSpans {
+                    spans: vec![span],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        }
+    }
+
     #[test]
     fn emails_in_body_and_nested_values_are_redacted() {
         let mut req = request();
@@ -184,6 +222,16 @@ mod tests {
             panic!("expected kvlist");
         };
         assert_eq!(l.values[0].value, Some(s("contact <email> now")));
+
+        let mut treq = trace_request();
+        assert_eq!(Pipeline::new().process_traces(&mut treq, "billing-api"), 1);
+        let span = &treq.resource_spans[0].scope_spans[0].spans[0];
+        assert_eq!(span.attributes[0].value, Some(s("<email>")));
+        let Some(Value::ArrayValue(a)) = span.attributes[1].value.clone().unwrap().value else {
+            panic!("expected array");
+        };
+        assert_eq!(a.values, vec![s("a <email> b"), int(7)]);
+        assert_eq!(span.events[0].attributes[0].value, Some(s("<email>")));
     }
 
     #[test]
@@ -197,6 +245,11 @@ mod tests {
                 value: Some(Value::IntValue(42))
             })
         );
+
+        let mut treq = trace_request();
+        Pipeline::new().process_traces(&mut treq, "billing-api");
+        let span = &treq.resource_spans[0].scope_spans[0].spans[0];
+        assert_eq!(span.attributes[2].value, Some(int(42)));
     }
 
     #[test]
@@ -205,6 +258,13 @@ mod tests {
         Pipeline::new().process_logs(&mut req, "billing-api");
         let attrs = &req.resource_logs[0].resource.as_ref().unwrap().attributes;
         assert_eq!(attrs.len(), 1);
+        assert_eq!(attrs[0].value, Some(s("billing-api")));
+
+        let mut treq = trace_request();
+        Pipeline::new().process_traces(&mut treq, "billing-api");
+        let attrs = &treq.resource_spans[0].resource.as_ref().unwrap().attributes;
+        assert_eq!(attrs.len(), 1);
+        assert_eq!(attrs[0].key, PROJECT_KEY);
         assert_eq!(attrs[0].value, Some(s("billing-api")));
     }
 }
