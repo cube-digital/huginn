@@ -22,7 +22,7 @@ impl Default for Pipeline {
 impl Pipeline {
     pub fn new() -> Self {
         let email =
-            Regex::new(r"(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}").expect("email regex is valid");
+            Regex::new(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}").expect("email regex is valid");
         Self { email }
     }
 

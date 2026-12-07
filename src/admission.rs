@@ -44,7 +44,7 @@ impl Admission {
         let mut b = cell.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(last) = b.last {
             let elapsed = now.saturating_duration_since(last).as_secs_f64();
-            b.tokens = (b.tokens + elapsed * b.rate).min(b.burst);
+            b.tokens += elapsed * b.rate;
         }
         b.last = Some(now);
         let need = f64::from(records);

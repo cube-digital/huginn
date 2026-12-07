@@ -233,6 +233,7 @@ async fn handle(
     // The token check comes before the body read. A client without a valid token
     // makes Huginn buffer nothing.
     let Some(tenant) = tenant else {
+        tracing::warn!(token = ?req.headers().get(TOKEN_HEADER), "rejected request with unknown token");
         return Err(StatusCode::UNAUTHORIZED);
     };
     // The permit stays until `handle` returns. It bounds the memory of the bodies

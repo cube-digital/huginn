@@ -16,7 +16,6 @@ use crate::config::ExporterConfig;
 const MAX_ATTEMPTS: u32 = 5;
 const INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One unit of work in the export queue: an encoded `Export*ServiceRequest`.
 /// The queue holds encoded bytes, so the byte budget equals the memory in the queue.
@@ -155,7 +154,7 @@ pub fn spawn(
         rx,
         stop: stop_rx,
         client: reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
+            .pool_max_idle_per_host(8)
             .build()
             .expect("build HTTP client"),
         endpoint: cfg.endpoint.trim_end_matches('/').to_string(),

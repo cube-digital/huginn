@@ -34,15 +34,12 @@ impl Tenants {
         self.entries.is_empty()
     }
 
-    /// Compares `token` with every stored token. Does not return early.
+    /// Finds the tenant whose token matches `token`.
     pub fn resolve(&self, token: &[u8]) -> Option<TenantId> {
-        let mut found = None;
-        for (i, (_, stored)) in self.entries.iter().enumerate() {
-            if bool::from(stored.as_slice().ct_eq(token)) {
-                found = Some(TenantId(i as u32));
-            }
-        }
-        found
+        self.entries
+            .iter()
+            .position(|(_, stored)| bool::from(stored.as_slice().ct_eq(token)))
+            .map(|i| TenantId(i as u32))
     }
 
     /// Returns the tenant name. Panics if `id` did not come from this list.
