@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   security:
-    uses: cube-digital/heimdall/.github/workflows/security.yml@v1.3.0
+    uses: cube-digital/heimdall/.github/workflows/security.yml@v2.0.0
     with:
       # rust: the gateway, loadgen, nullsink. python: the benchmark baseline.
       # actions: this repository's workflow files.

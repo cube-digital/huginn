@@ -1,7 +1,7 @@
 # Project Onboarding
 
 <!--
-platform-guide-version: v1
+platform-guide-version: v2
 Source: cube-digital/heimdall, docs/heimdall/onboarding.md
 These three files are copied, not referenced live. When re-running onboarding,
 diff against the source repo at the tag your wrapper workflows consume

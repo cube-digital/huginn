@@ -1,6 +1,6 @@
 # Wrapper Generation Guide
 
-<!-- platform-guide-version: v1 | source: cube-digital/heimdall, docs/heimdall/WRAPPER_GENERATION_GUIDE.md -->
+<!-- platform-guide-version: v2 | source: cube-digital/heimdall, docs/heimdall/WRAPPER_GENERATION_GUIDE.md -->
 
 Use this prompt in an AI model session that has full access to the target repository.
 
@@ -356,7 +356,7 @@ permissions:
 jobs:
   claude-review:
     if: github.event.pull_request.draft == false
-    uses: cube-digital/heimdall/.github/workflows/claude-pr-review.yml@v1
+    uses: cube-digital/heimdall/.github/workflows/claude-pr-review.yml@v2.0.0
     with:
       instructions-file: AGENTS.md
       review-policy-file: .github/claude/review-policy.yml
@@ -367,7 +367,6 @@ jobs:
         echo "Set project-specific verification commands in this wrapper."
       blocking: false
       model: ""
-      effort: ""
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```

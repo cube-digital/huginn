@@ -1,6 +1,6 @@
 # Test Generation Standards — QA Engineering Guide
 
-<!-- platform-guide-version: v1 | source: cube-digital/heimdall, docs/heimdall/QA_TEST_GENERATION_GUIDE.md -->
+<!-- platform-guide-version: v2 | source: cube-digital/heimdall, docs/heimdall/QA_TEST_GENERATION_GUIDE.md -->
 
 This document tells an AI model **how to analyze a repository and generate unit, integration, and e2e tests** the way a senior QA engineer would. It is meant to be referenced (directly or via `@`-include) from the wrapper prompt in a project repo, so the central pipeline can produce tests that are targeted, non-redundant, and actually catch regressions — not just tests that inflate coverage numbers.
 
