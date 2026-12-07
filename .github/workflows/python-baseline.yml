@@ -1,0 +1,30 @@
+name: Python Baseline CI
+
+# The Python baseline is a benchmark comparison, not a deployed service.
+# Heimdall has no generic Python workflow, so this uses python-django-ci.yml
+# with the Django-specific checks left empty. Its Postgres and Redis services
+# start but are unused.
+
+on:
+  pull_request:
+    paths:
+      - "baseline/python/**"
+      - ".github/workflows/python-baseline.yml"
+  push:
+    branches: [main]
+    paths:
+      - "baseline/python/**"
+      - ".github/workflows/python-baseline.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    uses: cube-digital/heimdall/.github/workflows/python-django-ci.yml@v1
+    with:
+      python-version: "3.13"
+      install-command: cd baseline/python && uv sync --locked --group dev
+      lint-command: uvx ruff check baseline/python
+      format-check-command: uvx ruff format --check baseline/python
+      test-command: cd baseline/python && uv run --group dev pytest -q

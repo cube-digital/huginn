@@ -1,0 +1,37 @@
+name: AI PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  codex-review:
+    if: github.event.pull_request.draft == false
+    uses: cube-digital/heimdall/.github/workflows/codex-pr-review.yml@v1
+    with:
+      instructions-file: AGENTS.md
+      review-policy-file: .github/codex/review-policy.yml
+      review-profile: strict
+      high-risk-paths: |
+        src/tenant.rs
+        src/admission.rs
+        src/pipeline.rs
+        src/export.rs
+        src/server.rs
+        src/config.rs
+        deny.toml
+        .github/workflows/**
+        Dockerfile
+      local-verification-command: |
+        cargo fmt --all --check
+        cargo clippy --all-targets --all-features -- -D warnings
+        cargo test --locked --all-features
+        cargo deny check
+      blocking: false
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

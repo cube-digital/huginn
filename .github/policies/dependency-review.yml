@@ -1,0 +1,22 @@
+# Used by Heimdall security.yml (actions/dependency-review-action) on pull requests.
+# Keep allow-licenses in step with deny.toml (Rust) plus the Python baseline's licenses.
+fail-on-severity: high
+fail-on-scopes:
+  - runtime
+vulnerability-check: true
+license-check: true
+show-openssf-scorecard: true
+warn-on-openssf-scorecard-level: 4
+allow-licenses:
+  - Apache-2.0
+  - Apache-2.0 WITH LLVM-exception
+  - BSD-2-Clause
+  - BSD-3-Clause
+  - CDLA-Permissive-2.0
+  - ISC
+  - MIT
+  - MPL-2.0
+  - PSF-2.0
+  - Python-2.0
+  - Unicode-3.0
+  - Zlib
