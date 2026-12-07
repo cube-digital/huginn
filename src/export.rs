@@ -339,42 +339,77 @@ mod tests {
     use super::*;
     use axum::Router;
     use axum::body::Bytes;
-    use axum::extract::State;
+    use axum::extract::{OriginalUri, State};
     use axum::http::HeaderMap as AxumHeaders;
     use axum::routing::post;
     use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
+    use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
     use opentelemetry_proto::tonic::logs::v1::ResourceLogs;
+    use opentelemetry_proto::tonic::trace::v1::ResourceSpans;
     use prost::Message;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;
 
     type Seen = (String, Option<String>, Bytes);
 
-    /// Fake backend. Reports each request on the channel. When `hang` is set, it never answers.
-    async fn fake_backend(hang: bool) -> (String, mpsc::UnboundedReceiver<Seen>) {
+    struct BackendState {
+        tx: mpsc::UnboundedSender<Seen>,
+        /// Status codes in answer order. The last one repeats when the script ends.
+        script: Vec<u16>,
+        calls: AtomicUsize,
+        hang: bool,
+    }
+
+    async fn record(
+        State(st): State<Arc<BackendState>>,
+        OriginalUri(uri): OriginalUri,
+        h: AxumHeaders,
+        body: Bytes,
+    ) -> StatusCode {
+        let ct = h
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let _ = st.tx.send((uri.path().to_string(), ct, body));
+        if st.hang {
+            std::future::pending::<()>().await;
+        }
+        let i = st.calls.fetch_add(1, Ordering::SeqCst);
+        let code = st.script[i.min(st.script.len() - 1)];
+        StatusCode::from_u16(code).unwrap()
+    }
+
+    /// Fake backend on the real HTTP wire protocol. It records every request on the
+    /// channel and answers with the scripted status codes. When `hang` is set, it never answers.
+    async fn backend(script: Vec<u16>, hang: bool) -> (String, mpsc::UnboundedReceiver<Seen>) {
         let (tx, rx) = mpsc::unbounded_channel();
+        let state = Arc::new(BackendState {
+            tx,
+            script,
+            calls: AtomicUsize::new(0),
+            hang,
+        });
         let app = Router::new()
-            .route(
-                "/otlp/v1/logs",
-                post(
-                    move |State(tx): State<mpsc::UnboundedSender<Seen>>,
-                          h: AxumHeaders,
-                          body: Bytes| async move {
-                        let ct = h
-                            .get("content-type")
-                            .and_then(|v| v.to_str().ok())
-                            .map(str::to_owned);
-                        let _ = tx.send(("/otlp/v1/logs".to_string(), ct, body));
-                        if hang {
-                            std::future::pending::<()>().await;
-                        }
-                    },
-                ),
-            )
-            .with_state(tx);
+            .route("/otlp/v1/logs", post(record))
+            .route("/otlp/v1/traces", post(record))
+            .with_state(state);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (format!("http://{addr}/otlp"), rx)
+    }
+
+    /// Fake backend that answers 200. When `hang` is set, it never answers.
+    async fn fake_backend(hang: bool) -> (String, mpsc::UnboundedReceiver<Seen>) {
+        backend(vec![200], hang).await
+    }
+
+    /// The next request that the backend saw. Fails the test after 3 s.
+    async fn next_request(seen: &mut mpsc::UnboundedReceiver<Seen>) -> Seen {
+        tokio::time::timeout(Duration::from_secs(3), seen.recv())
+            .await
+            .expect("backend received a request")
+            .unwrap()
     }
 
     fn cfg(endpoint: String) -> ExporterConfig {
@@ -508,5 +543,173 @@ mod tests {
             1
         );
         task.shutdown(Duration::from_secs(1)).await;
+    }
+
+    fn traces_with_schema(url: &str) -> Batch {
+        Batch::Traces(Bytes::from(
+            ExportTraceServiceRequest {
+                resource_spans: vec![ResourceSpans {
+                    schema_url: url.to_string(),
+                    ..Default::default()
+                }],
+            }
+            .encode_to_vec(),
+        ))
+    }
+
+    fn body_len(b: &Batch) -> usize {
+        b.body().len()
+    }
+
+    #[tokio::test]
+    async fn retryable_status_then_success_delivers_the_batch_once() {
+        let (endpoint, mut seen) = backend(vec![503, 200], false).await;
+        let metrics = ExportMetrics::new();
+        let (handle, task) = spawn(&cfg(endpoint), vec![], 4, BIG, metrics.clone());
+        handle
+            .try_enqueue(logs_with_schema("retry-then-success"))
+            .unwrap();
+        let (_, _, first) = next_request(&mut seen).await;
+        let (_, _, second) = next_request(&mut seen).await;
+        // The shutdown returns after the exporter finishes the batch.
+        task.shutdown(Duration::from_secs(2)).await;
+        assert_eq!(first, second);
+        assert!(seen.try_recv().is_err(), "no third request");
+        assert_eq!(metrics.dropped.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn non_retryable_status_drops_without_retry_and_counts() {
+        let (endpoint, mut seen) = backend(vec![400], false).await;
+        let metrics = ExportMetrics::new();
+        let (handle, task) = spawn(&cfg(endpoint), vec![], 4, BIG, metrics.clone());
+        handle.try_enqueue(logs()).unwrap();
+        next_request(&mut seen).await;
+        task.shutdown(Duration::from_secs(2)).await;
+        assert!(seen.try_recv().is_err(), "no retry after a 400");
+        assert_eq!(metrics.dropped.get(), 1);
+    }
+
+    /// The only test that waits for the real backoff: 100 + 200 + 400 + 800 ms.
+    #[tokio::test]
+    async fn exhausted_retries_drop_the_batch_and_release_the_byte_budget() {
+        let (endpoint, mut seen) = backend(vec![503], false).await;
+        let metrics = ExportMetrics::new();
+        let item = logs_with_schema("exhausted");
+        let size = body_len(&item);
+        // The budget holds exactly one batch. A second batch fits only after the release.
+        let (handle, task) = spawn(&cfg(endpoint), vec![], 4, size, metrics.clone());
+        handle.try_enqueue(item).unwrap();
+        assert_eq!(
+            handle.try_enqueue(logs_with_schema("exhausted")),
+            Err(QueueFull)
+        );
+        for _ in 0..MAX_ATTEMPTS {
+            next_request(&mut seen).await;
+        }
+        // Wait until the exporter releases the budget. The drop counter is set before that.
+        let released = tokio::time::timeout(
+            Duration::from_secs(3),
+            Arc::clone(&handle.budget).acquire_many_owned(size as u32),
+        )
+        .await
+        .expect("byte budget is released after the drop")
+        .unwrap();
+        assert_eq!(metrics.dropped.get(), 1);
+        assert!(seen.try_recv().is_err(), "no sixth attempt");
+        drop(released);
+        handle
+            .try_enqueue(logs_with_schema("exhausted"))
+            .expect("the queue accepts a batch that needs the released budget");
+        task.shutdown(Duration::from_millis(100)).await;
+    }
+
+    #[tokio::test]
+    async fn logs_and_traces_are_never_merged_into_one_request() {
+        let (endpoint, mut seen) = backend(vec![200], false).await;
+        let mut c = cfg(endpoint);
+        c.batch_max_requests = 10;
+        c.batch_max_wait_ms = 50;
+        let (handle, task) = spawn(&c, vec![], 4, BIG, ExportMetrics::new());
+        // The exporter does not run before the first await, so it sees both batches queued.
+        handle.try_enqueue(logs_with_schema("signal-logs")).unwrap();
+        handle
+            .try_enqueue(traces_with_schema("signal-traces"))
+            .unwrap();
+        let (logs_path, _, logs_body) = next_request(&mut seen).await;
+        let (traces_path, _, traces_body) = next_request(&mut seen).await;
+        assert_eq!(logs_path, "/otlp/v1/logs");
+        assert_eq!(traces_path, "/otlp/v1/traces");
+        let logs = ExportLogsServiceRequest::decode(logs_body).unwrap();
+        assert_eq!(logs.resource_logs.len(), 1);
+        assert_eq!(logs.resource_logs[0].schema_url, "signal-logs");
+        let traces = ExportTraceServiceRequest::decode(traces_body).unwrap();
+        assert_eq!(traces.resource_spans.len(), 1);
+        assert_eq!(traces.resource_spans[0].schema_url, "signal-traces");
+        task.shutdown(Duration::from_secs(1)).await;
+    }
+
+    #[tokio::test]
+    async fn a_lone_request_is_flushed_after_batch_max_wait() {
+        let (endpoint, mut seen) = backend(vec![200], false).await;
+        let mut c = cfg(endpoint);
+        c.batch_max_requests = 1000; // The count limit never fires.
+        c.batch_max_wait_ms = 200;
+        let (handle, task) = spawn(&c, vec![], 4, BIG, ExportMetrics::new());
+        let start = Instant::now();
+        handle.try_enqueue(logs()).unwrap();
+        let (_, _, body) = next_request(&mut seen).await;
+        // The exporter holds the request for the batch window, then sends it alone.
+        assert!(start.elapsed() >= Duration::from_millis(200));
+        assert_eq!(
+            ExportLogsServiceRequest::decode(body)
+                .unwrap()
+                .resource_logs
+                .len(),
+            1
+        );
+        task.shutdown(Duration::from_secs(1)).await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_delivers_queued_batches() {
+        let (endpoint, mut seen) = backend(vec![200], false).await;
+        let mut c = cfg(endpoint);
+        c.batch_max_requests = 10;
+        c.batch_max_wait_ms = 1000;
+        let (handle, task) = spawn(&c, vec![], 4, BIG, ExportMetrics::new());
+        for name in ["drain-0", "drain-1", "drain-2"] {
+            handle.try_enqueue(logs_with_schema(name)).unwrap();
+        }
+        task.shutdown(Duration::from_secs(2)).await;
+        // Each send ended before the shutdown returned, so every request is on the channel.
+        let mut delivered = Vec::new();
+        while let Ok((_, _, body)) = seen.try_recv() {
+            for rl in ExportLogsServiceRequest::decode(body)
+                .unwrap()
+                .resource_logs
+            {
+                delivered.push(rl.schema_url);
+            }
+        }
+        delivered.sort();
+        assert_eq!(delivered, ["drain-0", "drain-1", "drain-2"]);
+    }
+
+    #[tokio::test]
+    async fn shutdown_returns_within_the_deadline_when_the_backend_hangs() {
+        let (endpoint, mut seen) = fake_backend(true).await;
+        let (handle, task) = spawn(&cfg(endpoint), vec![], 4, BIG, ExportMetrics::new());
+        handle.try_enqueue(logs()).unwrap();
+        // The request is in flight and the backend never answers.
+        next_request(&mut seen).await;
+        let start = Instant::now();
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            task.shutdown(Duration::from_millis(300)),
+        )
+        .await
+        .expect("shutdown returned within 1 s");
+        assert!(start.elapsed() >= Duration::from_millis(300));
     }
 }
