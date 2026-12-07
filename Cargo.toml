@@ -6,3 +6,24 @@ description = "OTLP telemetry gateway: per-project quotas, PII redaction, bounde
 publish = false
 
 [dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+bytes = "1.12.2"
+hdrhistogram = "7.6.0"
+opentelemetry-proto = { version = "0.33.1", features = ["gen-tonic-messages", "trace", "logs"] }
+prometheus-client = "0.26.0"
+prost = "0.14.6"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2"] }
+serde = { version = "1.0.229", features = ["derive"] }
+subtle = "2.6.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "net"] }
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tokio = { version = "1.54.1", features = ["test-util"] }
+tower = { version = "0.5.3", features = ["util"] }
