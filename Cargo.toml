@@ -1,0 +1,8 @@
+[package]
+name = "huginn"
+version = "0.1.0"
+edition = "2024"
+description = "OTLP telemetry gateway: per-project quotas, PII redaction, bounded backpressure"
+publish = false
+
+[dependencies]
