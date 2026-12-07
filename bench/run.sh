@@ -45,6 +45,20 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+port_in_use() {
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  else
+    nc -z 127.0.0.1 "$1" >/dev/null 2>&1
+  fi
+}
+for port in "$GATEWAY_PORT" "$SINK_PORT"; do
+  if port_in_use "$port"; then
+    echo "port $port already has a listener; stop it or set BENCH_GATEWAY_PORT / BENCH_SINK_PORT" >&2
+    exit 1
+  fi
+done
+
 echo "== build =="
 cargo build --release --locked
 
@@ -80,7 +94,8 @@ wait_healthy() {
   local url=$1 i
   for i in $(seq 1 120); do
     if curl -fsS -o /dev/null "$url" 2>/dev/null; then return 0; fi
-    kill -0 "$GW_LAUNCH_PID" 2>/dev/null || kill -0 "$SINK_PID" 2>/dev/null || break
+    kill -0 "$GW_LAUNCH_PID" 2>/dev/null || break
+    kill -0 "$SINK_PID" 2>/dev/null || break
     sleep 0.5
   done
   return 1
@@ -91,19 +106,29 @@ if ! wait_healthy "http://127.0.0.1:${GATEWAY_PORT}/healthz"; then
   exit 1
 fi
 
+# The sink and the started gateway must still run. A failed bind ends the process.
+kill -0 "$SINK_PID" 2>/dev/null || { echo "nullsink exited; see $OUT/nullsink.log" >&2; exit 1; }
+kill -0 "$GW_LAUNCH_PID" 2>/dev/null || { echo "gateway exited; see $OUT/gateway.log" >&2; exit 1; }
+
+# List a process and all its descendants.
+descendants() {
+  local c
+  echo "$1"
+  for c in $(pgrep -P "$1" || true); do descendants "$c"; done
+}
+
 # Resolve the gateway process itself, not the uv or shell wrapper.
 resolve_pid() {
   if [ "$GATEWAY" = huginn ]; then
-    pgrep -n -x huginn
+    echo "$GW_LAUNCH_PID"
   else
     local p pick=""
-    for p in $(pgrep -f huginn_baseline.py || true); do
+    for p in $(descendants "$GW_LAUNCH_PID"); do
       case "$(ps -o comm= -p "$p" 2>/dev/null | tr 'A-Z' 'a-z')" in
         *python*) pick=$p ;;
       esac
     done
-    [ -n "$pick" ] || pick=$(pgrep -n -f huginn_baseline.py)
-    echo "$pick"
+    echo "${pick:-$GW_LAUNCH_PID}"
   fi
 }
 GW_PID=$(resolve_pid)
