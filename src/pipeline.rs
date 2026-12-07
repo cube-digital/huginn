@@ -109,14 +109,13 @@ fn set_project(resource: &mut Option<Resource>, project: &str) {
     let value = Some(AnyValue {
         value: Some(Value::StringValue(project.to_string())),
     });
-    match res.attributes.iter_mut().find(|kv| kv.key == PROJECT_KEY) {
-        Some(kv) => kv.value = value,
-        None => res.attributes.push(KeyValue {
-            key: PROJECT_KEY.to_string(),
-            value,
-            ..Default::default()
-        }),
-    }
+    // Remove every client value first. The result has exactly one project attribute.
+    res.attributes.retain(|kv| kv.key != PROJECT_KEY);
+    res.attributes.push(KeyValue {
+        key: PROJECT_KEY.to_string(),
+        value,
+        ..Default::default()
+    });
 }
 
 #[cfg(test)]
@@ -266,5 +265,20 @@ mod tests {
         assert_eq!(attrs.len(), 1);
         assert_eq!(attrs[0].key, PROJECT_KEY);
         assert_eq!(attrs[0].value, Some(s("billing-api")));
+
+        // A client that sends two values must not keep either of them.
+        let mut req = request();
+        req.resource_logs[0]
+            .resource
+            .as_mut()
+            .unwrap()
+            .attributes
+            .extend([kv("other", s("x")), kv(PROJECT_KEY, s("tenant-b"))]);
+        Pipeline::new().process_logs(&mut req, "billing-api");
+        let attrs = &req.resource_logs[0].resource.as_ref().unwrap().attributes;
+        let projects: Vec<_> = attrs.iter().filter(|kv| kv.key == PROJECT_KEY).collect();
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0].value, Some(s("billing-api")));
+        assert!(attrs.iter().any(|kv| kv.key == "other"));
     }
 }
