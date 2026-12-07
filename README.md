@@ -1,0 +1,83 @@
+# Huginn
+
+Huginn is an OTLP telemetry gateway written in Rust. It gives every project one endpoint for traces and logs, with per-project quotas and PII redaction. See the [design](docs/relay/designs/2026-12-07-huginn.md).
+
+## Connect a project
+
+Each project gets a token. The operator sets the token in the Huginn environment (see `huginn.example.toml`). The project sends the token in the `x-huginn-token` header. Set these variables in the project:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://huginn.internal:4318
+OTEL_EXPORTER_OTLP_HEADERS=x-huginn-token=<project token>
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+```
+
+Huginn accepts `POST /v1/traces` and `POST /v1/logs` with content type `application/x-protobuf`. Response codes:
+
+| Code | Meaning |
+|------|---------|
+| 200 | Accepted. |
+| 400 | The body does not decode. |
+| 401 | The token is missing or unknown. |
+| 413 | The body is larger than `max_body_bytes`. |
+| 415 | The content type is not `application/x-protobuf`. |
+| 429 | The tenant is over quota, or the queue is full. The response has `Retry-After: 5`. |
+
+Other endpoints: `GET /metrics` (Prometheus), `GET /healthz`, `GET /readyz`.
+
+## Run locally
+
+```sh
+cp huginn.example.toml huginn.toml
+export HUGINN_TOKEN_BILLING_API=dev-token
+export HUGINN_EXPORTER_HEADERS="authorization=Bearer backend-token"
+HUGINN_CONFIG=./huginn.toml cargo run --release --bin huginn
+```
+
+Edit `exporter.endpoint` in `huginn.toml` to point to your backend. Huginn reads the config path from `HUGINN_CONFIG` (default `./huginn.toml`). Each `token_env` and the `headers_env` name an environment variable. Tokens come only from the environment.
+
+Docker:
+
+```sh
+docker build -t huginn:dev .
+docker run --rm -p 4318:4318 -v "$PWD/huginn.toml:/huginn.toml:ro" \
+  -e HUGINN_CONFIG=/huginn.toml -e HUGINN_TOKEN_BILLING_API=dev-token \
+  -e HUGINN_EXPORTER_HEADERS="authorization=Bearer backend-token" huginn:dev
+```
+
+The image uses a static musl binary on `gcr.io/distroless/static-debian12:nonroot`.
+
+## Load generator
+
+`loadgen` sends synthetic OTLP load to Huginn and writes the measured latency.
+
+```sh
+cargo run --release --bin loadgen -- \
+  --url http://127.0.0.1:4318/v1/logs --token dev-token \
+  --rate 1000 --duration 30 --records 10 --connections 8 --out result.json
+```
+
+| Option | Meaning |
+|--------|---------|
+| `--url` | Target ingest URL. |
+| `--token` | Project token. |
+| `--rate` | Requests per second. |
+| `--duration` | Test length. |
+| `--records` | Records in each request. |
+| `--connections` | Concurrent connections. |
+| `--out` | Output file for the result. |
+
+## Metrics
+
+`huginn_requests_total` (by tenant, signal, code), `huginn_records_total` (by tenant, signal), `huginn_export_dropped_total`, `huginn_queue_depth`.
+
+## Known limits of the first slice
+
+- `huginn_export_dropped_total` counts batches, not requests.
+- A request that is rejected because the queue is full still spends the tenant's quota.
+- Memory is bounded by queue length, not by bytes. The worst case is `queue_capacity` x `max_body_bytes`.
+- Queued data is lost when Huginn restarts. Telemetry is best-effort.
+
+## CI
+
+CI runs through `cube-digital/heimdall` `rust-ci.yml@v1`. That workflow runs `cargo fmt`, `cargo clippy`, `cargo test` and `cargo deny check`. It requires `deny.toml`.
