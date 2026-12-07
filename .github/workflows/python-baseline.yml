@@ -25,6 +25,6 @@ jobs:
     with:
       python-version: "3.13"
       install-command: cd baseline/python && uv sync --locked --group dev
-      lint-command: uvx ruff check baseline/python
-      format-check-command: uvx ruff format --check baseline/python
+      lint-command: cd baseline/python && uvx ruff check .
+      format-check-command: cd baseline/python && uvx ruff format --check .
       test-command: cd baseline/python && uv run --group dev pytest -q
