@@ -75,6 +75,8 @@ sed \
 # The token goes only into the environment. Never print it.
 BENCH_TOKEN=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
 export HUGINN_TOKEN_BILLING_API="$BENCH_TOKEN"
+# loadgen reads it from the environment, so it never appears in `ps`.
+export HUGINN_LOADGEN_TOKEN="$BENCH_TOKEN"
 export HUGINN_EXPORTER_HEADERS="x-bench=1"
 export HUGINN_CONFIG="$TMP/huginn.toml"
 
@@ -151,7 +153,7 @@ T0=$(date +%s)
 SAMPLER_PID=$!
 
 echo "== loadgen =="
-LG_ARGS=(--url "http://127.0.0.1:${GATEWAY_PORT}/v1/logs" --token "$BENCH_TOKEN"
+LG_ARGS=(--url "http://127.0.0.1:${GATEWAY_PORT}/v1/logs"
   --rate "$RATE" --duration "$DURATION" --out "$OUT/latency.csv")
 [ -z "$RECORDS" ] || LG_ARGS+=(--records "$RECORDS")
 [ -z "$CONNECTIONS" ] || LG_ARGS+=(--connections "$CONNECTIONS")

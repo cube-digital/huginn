@@ -16,7 +16,7 @@ This directory loads Huginn and the Python baseline under identical conditions.
 
 1. Builds release binaries with `cargo build --release --locked`.
 2. Writes a temp config from `huginn.example.toml`. The exporter points at the nullsink. The tenant quota is `records_per_second = 10000000` and `burst = 20000000`, so it does not limit.
-3. Generates a random token and passes it through the environment. The script never prints it. `loadgen` takes the token as a `--token` argument, so other local users can see it in `ps` during the run.
+3. Generates a random token and passes it through the environment. The script never prints it. `loadgen` reads it from `HUGINN_LOADGEN_TOKEN`, so it does not appear in `ps`.
 4. Starts the nullsink, then the gateway, and waits for `/healthz`.
 5. Samples the gateway process (not the `uv` or shell wrapper) every second.
 6. Runs `loadgen`, writes `summary.txt`, and stops all processes. Ctrl-C also stops them.
