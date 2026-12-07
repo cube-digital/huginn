@@ -1,0 +1,74 @@
+import pytest
+from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
+
+import huginn_baseline as hb
+
+TOKEN = "tok-a"
+HEADERS = {"x-huginn-token": TOKEN, "Content-Type": "application/x-protobuf"}
+
+
+def make_cfg(queue_capacity=4):
+    return {
+        "listen": "127.0.0.1:0", "max_body_bytes": 1024, "queue_capacity": queue_capacity,
+        "queue_max_bytes": 1 << 20, "max_in_flight": 8, "endpoint": "http://127.0.0.1:1",
+        "headers_env": None, "batch_max_requests": 1, "batch_max_wait": 0.01,
+        "batch_max_bytes": 1 << 20,
+        "tenants": [{"name": "a", "token_env": "T", "records_per_second": 100, "burst": 100}],
+    }
+
+
+@pytest.fixture
+async def make_client(aiohttp_client):
+    async def make(**kw):
+        app = hb.make_app(make_cfg(**kw), [("a", TOKEN.encode())], {})
+        # No exporter task: the test reads the queue.
+        app.on_startup.clear()
+        app.on_cleanup.clear()
+        return await aiohttp_client(app), app[hb.STATE].exporter.queue
+    return make
+
+
+def logs_body():
+    req = ExportLogsServiceRequest()
+    rl = req.resource_logs.add()
+    kv = rl.resource.attributes.add()
+    kv.key = hb.PROJECT_KEY
+    kv.value.string_value = "client-value"
+    rec = rl.scope_logs.add().log_records.add()
+    rec.body.string_value = "user alice@example.com logged in"
+    return req.SerializeToString()
+
+
+async def test_valid_request_is_redacted_and_queued(make_client):
+    client, queue = await make_client()
+    resp = await client.post("/v1/logs", data=logs_body(), headers=HEADERS)
+    assert resp.status == 200
+    assert await resp.read() == b""
+    _, payload, _ = queue.get_nowait()
+    out = ExportLogsServiceRequest.FromString(payload)
+    rl = out.resource_logs[0]
+    assert rl.scope_logs[0].log_records[0].body.string_value == "user <email> logged in"
+    assert [(a.key, a.value.string_value) for a in rl.resource.attributes] == [(hb.PROJECT_KEY, "a")]
+
+
+async def test_unknown_token_gets_401_before_the_body_is_read(make_client):
+    client, queue = await make_client()
+    # The body is above max_body_bytes. A body read first would give 413.
+    resp = await client.post("/v1/logs", data=b"x" * 4096, headers={**HEADERS, "x-huginn-token": "wrong"})
+    assert resp.status == 401
+    assert queue.empty()
+
+
+async def test_wrong_content_type_gets_415(make_client):
+    client, _ = await make_client()
+    resp = await client.post("/v1/logs", data=logs_body(), headers={**HEADERS, "Content-Type": "application/json"})
+    assert resp.status == 415
+
+
+async def test_full_queue_gets_429_with_retry_after(make_client):
+    client, queue = await make_client(queue_capacity=1)
+    assert (await client.post("/v1/logs", data=logs_body(), headers=HEADERS)).status == 200
+    resp = await client.post("/v1/logs", data=logs_body(), headers=HEADERS)
+    assert resp.status == 429
+    assert resp.headers["Retry-After"] == "5"
+    assert queue.qsize() == 1

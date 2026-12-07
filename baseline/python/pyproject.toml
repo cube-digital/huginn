@@ -1,0 +1,13 @@
+[project]
+name = "huginn-baseline"
+version = "0.1.0"
+description = "Minimal Python equivalent of Huginn, for benchmark comparison only"
+requires-python = ">=3.13"
+dependencies = ["aiohttp", "opentelemetry-proto", "protobuf"]
+
+[dependency-groups]
+dev = ["pytest", "pytest-aiohttp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
