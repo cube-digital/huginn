@@ -1,0 +1,15 @@
+name: Scorecard
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "21 3 * * 1"
+
+permissions:
+  contents: read
+  security-events: write
+  id-token: write
+
+jobs:
+  scorecard:
+    uses: cube-digital/heimdall/.github/workflows/scorecard.yml@v1

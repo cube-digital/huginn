@@ -11,3 +11,7 @@ dev = ["pytest", "pytest-aiohttp"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 pythonpath = ["."]
+
+[tool.ruff.lint.isort]
+# The module is first-party wherever ruff runs from (repo root in CI, this folder locally).
+known-first-party = ["huginn_baseline"]

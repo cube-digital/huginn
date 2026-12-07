@@ -1,0 +1,67 @@
+review_goals:
+  - find token leaks and non-constant-time token handling
+  - find tenant isolation breaks (quota sharing, project label spoofing)
+  - find unbounded memory on the request or export path
+  - find redaction gaps
+  - find changes to the response-code contract
+  - find benchmark fairness drift between Huginn and the Python baseline
+
+risk_profiles:
+  authentication:
+    paths:
+      - "src/tenant.rs"
+      - "src/config.rs"
+      - "src/server.rs"
+    required_review:
+      - constant-time token comparison with no early return
+      - tokens never in logs, errors, metrics or loadgen output
+      - 401 before the request body is read
+
+  tenant_isolation:
+    paths:
+      - "src/admission.rs"
+      - "src/pipeline.rs"
+    required_review:
+      - one bucket per tenant, no shared lock across tenants
+      - huginn.project replaced, never appended
+      - negative tests for cross-tenant effects
+
+  memory_bounds:
+    paths:
+      - "src/export.rs"
+      - "src/server.rs"
+    required_review:
+      - every queue and buffer bounded by count and bytes
+      - permits and byte budgets released on every path, including errors and retry exhaustion
+      - no re-encoding per retry
+
+  redaction:
+    paths:
+      - "src/pipeline.rs"
+      - "baseline/python/huginn_baseline.py"
+    required_review:
+      - all listed string fields redacted
+      - non-string values unchanged
+      - tests cover logs and traces
+
+  benchmark_fairness:
+    paths:
+      - "baseline/python/**"
+      - "bench/**"
+      - "src/bin/loadgen.rs"
+      - "src/bin/nullsink.rs"
+    required_review:
+      - baseline does the same per-request work as Huginn
+      - loadgen measures latency from the scheduled time
+      - both gateways get identical config and load
+
+  ci_cd:
+    paths:
+      - ".github/workflows/**"
+      - "deny.toml"
+      - ".github/policies/**"
+      - "Dockerfile"
+    required_review:
+      - least-privilege permissions
+      - no secret exposure
+      - license allow lists stay permissive and in step

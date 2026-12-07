@@ -1,0 +1,25 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+  pull-requests: read
+  security-events: write
+  actions: read
+
+jobs:
+  security:
+    uses: cube-digital/heimdall/.github/workflows/security.yml@v1
+    with:
+      # rust: the gateway, loadgen, nullsink. python: the benchmark baseline.
+      # actions: this repository's workflow files.
+      codeql-languages: '["rust", "python", "actions"]'
+      dependency-review-config: .github/policies/dependency-review.yml
+      trivy-scan-ref: .
+      semgrep-config: p/default

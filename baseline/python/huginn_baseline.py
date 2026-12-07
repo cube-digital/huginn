@@ -14,6 +14,7 @@ from urllib.parse import unquote_to_bytes
 
 import aiohttp
 from aiohttp import web
+from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
     ExportLogsServiceResponse,
@@ -22,7 +23,6 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
     ExportTraceServiceResponse,
 )
-from google.protobuf.message import DecodeError
 
 STATE = web.AppKey("state", object)
 PROTOBUF = "application/x-protobuf"
@@ -39,6 +39,7 @@ SIGNALS = {
 
 
 # ---------------------------------------------------------------- config
+
 
 def load_config(path):
     with open(path, "rb") as f:
@@ -65,11 +66,15 @@ def resolve_tokens(cfg, env=os.environ):
     for t in cfg["tenants"]:
         token = env.get(t["token_env"], "")
         if not token:
-            raise SystemExit(f"environment variable {t['token_env']} for tenant {t['name']} is missing or empty")
+            raise SystemExit(
+                f"environment variable {t['token_env']} for tenant {t['name']} is missing or empty"
+            )
         if t["name"] in names:
             raise SystemExit(f"duplicate tenant name {t['name']}")
         if token in tokens:
-            raise SystemExit(f"tenant {t['name']} shares a token with another tenant (variable {t['token_env']})")
+            raise SystemExit(
+                f"tenant {t['name']} shares a token with another tenant (variable {t['token_env']})"
+            )
         names.add(t["name"])
         tokens.add(token)
         out.append((t["name"], token.encode()))
@@ -89,11 +94,14 @@ def exporter_headers(cfg, env=os.environ):
         try:
             out[k.strip()] = unquote_to_bytes(v.strip()).decode()
         except UnicodeDecodeError:
-            raise SystemExit(f"invalid percent-encoding in a header value in environment variable {var}") from None
+            raise SystemExit(
+                f"invalid percent-encoding in a header value in environment variable {var}"
+            ) from None
     return out
 
 
 # ---------------------------------------------------------------- pipeline
+
 
 def _str(s):
     return EMAIL.sub("<email>", s) if "@" in s else s
@@ -172,11 +180,17 @@ PROCESS = {"logs": process_logs, "traces": process_traces}
 
 # ---------------------------------------------------------------- admission
 
+
 class Bucket:
     """Token bucket. An oversized request is admitted only when the bucket is full."""
 
     def __init__(self, rate, burst):
-        self.rate, self.burst, self.tokens, self.last = float(rate), float(burst), float(burst), None
+        self.rate, self.burst, self.tokens, self.last = (
+            float(rate),
+            float(burst),
+            float(burst),
+            None,
+        )
 
     def try_acquire(self, n, now):
         if self.last is not None:
@@ -195,6 +209,7 @@ class Bucket:
 
 # ---------------------------------------------------------------- exporter
 
+
 class Exporter:
     def __init__(self, cfg, headers):
         self.cfg = cfg
@@ -207,7 +222,9 @@ class Exporter:
         self.task = None
 
     def start(self):
-        self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT))
+        self.session = aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
+        )
         self.task = asyncio.create_task(self._run())
 
     def try_enqueue(self, signal, body):
@@ -220,13 +237,18 @@ class Exporter:
         return True
 
     def depth_ratio(self):
-        return max(self.queue.qsize() / self.queue.maxsize, self.held_bytes / self.max_bytes)
+        return max(
+            self.queue.qsize() / self.queue.maxsize, self.held_bytes / self.max_bytes
+        )
 
     async def shutdown(self):
         try:
             await asyncio.wait_for(self.queue.join(), DRAIN_SECONDS)
         except TimeoutError:
-            print("export drain deadline reached; dropping remaining batches", file=sys.stderr)
+            print(
+                "export drain deadline reached; dropping remaining batches",
+                file=sys.stderr,
+            )
         self.task.cancel()
         await asyncio.gather(self.task, return_exceptions=True)
         await self.session.close()
@@ -244,10 +266,15 @@ class Exporter:
                     nxt = self.queue.get_nowait()
                 except asyncio.QueueEmpty:
                     try:
-                        nxt = await asyncio.wait_for(self.queue.get(), max(deadline - time.monotonic(), 0))
+                        nxt = await asyncio.wait_for(
+                            self.queue.get(), max(deadline - time.monotonic(), 0)
+                        )
                     except TimeoutError:
                         break
-                if nxt[0] != first[0] or size + len(nxt[1]) > self.cfg["batch_max_bytes"]:
+                if (
+                    nxt[0] != first[0]
+                    or size + len(nxt[1]) > self.cfg["batch_max_bytes"]
+                ):
                     carry = nxt
                     break
                 items.append(nxt)
@@ -266,11 +293,16 @@ class Exporter:
         delay = INITIAL_BACKOFF
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
-                async with self.session.post(url, data=body, headers=self.headers) as resp:
+                async with self.session.post(
+                    url, data=body, headers=self.headers
+                ) as resp:
                     if resp.status < 300:
                         return
                     if resp.status not in (429, 502, 503, 504):
-                        print(f"export rejected with status {resp.status}; dropping", file=sys.stderr)
+                        print(
+                            f"export rejected with status {resp.status}; dropping",
+                            file=sys.stderr,
+                        )
                         self.dropped += 1
                         return
             except (aiohttp.ClientError, TimeoutError):
@@ -284,11 +316,14 @@ class Exporter:
 
 # ---------------------------------------------------------------- server
 
+
 class App:
     def __init__(self, cfg, tokens, exporter):
         self.cfg = cfg
         self.tokens = tokens
-        self.buckets = [Bucket(t["records_per_second"], t["burst"]) for t in cfg["tenants"]]
+        self.buckets = [
+            Bucket(t["records_per_second"], t["burst"]) for t in cfg["tenants"]
+        ]
         self.exporter = exporter
         self.in_flight = 0
         self.requests = {}  # (tenant, signal, code) -> count
@@ -321,7 +356,10 @@ class App:
 
     async def _handle(self, request, signal, idx):
         """Order: 415, 401, in-flight 429, 413, 400, quota 429, queue 429. Returns (status, body)."""
-        if request.headers.get("Content-Type", "").split(";")[0].strip().lower() != PROTOBUF:
+        if (
+            request.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            != PROTOBUF
+        ):
             return 415, None
         if idx is None:
             return 401, None
@@ -357,9 +395,18 @@ class App:
             "# TYPE huginn_requests counter",
             "# HELP huginn_requests Ingest requests by tenant, signal and response code.",
         ]
-        out += [f'huginn_requests_total{{tenant="{t}",signal="{s}",code="{c}"}} {n}' for (t, s, c), n in self.requests.items()]
-        out += ["# TYPE huginn_records counter", "# HELP huginn_records Records accepted by tenant and signal."]
-        out += [f'huginn_records_total{{tenant="{t}",signal="{s}"}} {n}' for (t, s), n in self.records.items()]
+        out += [
+            f'huginn_requests_total{{tenant="{t}",signal="{s}",code="{c}"}} {n}'
+            for (t, s, c), n in self.requests.items()
+        ]
+        out += [
+            "# TYPE huginn_records counter",
+            "# HELP huginn_records Records accepted by tenant and signal.",
+        ]
+        out += [
+            f'huginn_records_total{{tenant="{t}",signal="{s}"}} {n}'
+            for (t, s), n in self.records.items()
+        ]
         out += [
             "# TYPE huginn_export_dropped counter",
             "# HELP huginn_export_dropped Batches dropped after export failed.",
@@ -372,17 +419,22 @@ class App:
         ]
         return web.Response(
             text="\n".join(out),
-            headers={"Content-Type": "application/openmetrics-text; version=1.0.0; charset=utf-8"},
+            headers={
+                "Content-Type": "application/openmetrics-text; version=1.0.0; charset=utf-8"
+            },
         )
 
     async def readyz(self, request):
-        return web.Response(status=200 if self.exporter.depth_ratio() < READY_BELOW else 503)
+        return web.Response(
+            status=200 if self.exporter.depth_ratio() < READY_BELOW else 503
+        )
 
 
 def make_app(cfg, tokens, headers):
     exporter = Exporter(cfg, headers)
     state = App(cfg, tokens, exporter)
     app = web.Application(client_max_size=cfg["max_body_bytes"])
+
     async def logs(r):
         return await state.ingest(r, "logs")
 
@@ -392,13 +444,15 @@ def make_app(cfg, tokens, headers):
     async def healthz(_):
         return web.Response()
 
-    app.add_routes([
-        web.post("/v1/logs", logs),
-        web.post("/v1/traces", traces),
-        web.get("/metrics", state.metrics),
-        web.get("/healthz", healthz),
-        web.get("/readyz", state.readyz),
-    ])
+    app.add_routes(
+        [
+            web.post("/v1/logs", logs),
+            web.post("/v1/traces", traces),
+            web.get("/metrics", state.metrics),
+            web.get("/healthz", healthz),
+            web.get("/readyz", state.readyz),
+        ]
+    )
 
     async def on_start(_):
         exporter.start()
@@ -416,7 +470,9 @@ async def serve(cfg, tokens, headers, reuse_port):
     host, _, port = cfg["listen"].rpartition(":")
     runner = web.AppRunner(make_app(cfg, tokens, headers), access_log=None)
     await runner.setup()
-    await web.TCPSite(runner, host.strip("[]") or None, int(port), reuse_port=reuse_port).start()
+    await web.TCPSite(
+        runner, host.strip("[]") or None, int(port), reuse_port=reuse_port
+    ).start()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -440,7 +496,10 @@ def main():
         return
     cfg = load_config(path)
     resolve_tokens(cfg), exporter_headers(cfg)  # fail fast in the parent
-    procs = [multiprocessing.Process(target=worker_main, args=(path, True)) for _ in range(args.workers)]
+    procs = [
+        multiprocessing.Process(target=worker_main, args=(path, True))
+        for _ in range(args.workers)
+    ]
     for p in procs:
         p.start()
     try:
