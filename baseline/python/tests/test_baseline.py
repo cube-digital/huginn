@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
@@ -21,6 +23,7 @@ def make_cfg(queue_capacity=4):
         "batch_max_requests": 1,
         "batch_max_wait": 0.01,
         "batch_max_bytes": 1 << 20,
+        "request_timeout": 10.0,
         "tenants": [
             {"name": "a", "token_env": "T", "records_per_second": 100, "burst": 100}
         ],
@@ -93,3 +96,57 @@ async def test_full_queue_gets_429_with_retry_after(make_client):
     assert resp.status == 429
     assert resp.headers["Retry-After"] == "5"
     assert queue.qsize() == 1
+
+
+async def test_upper_and_mixed_case_emails_are_redacted(make_client):
+    client, queue = await make_client()
+    req = ExportLogsServiceRequest()
+    rec = req.resource_logs.add().scope_logs.add().log_records.add()
+    rec.body.string_value = "mail ALICE@EXAMPLE.COM and Bob.Smith@Corp.Io now"
+    resp = await client.post("/v1/logs", data=req.SerializeToString(), headers=HEADERS)
+    assert resp.status == 200
+    _, payload, _ = queue.get_nowait()
+    out = ExportLogsServiceRequest.FromString(payload)
+    body = out.resource_logs[0].scope_logs[0].log_records[0].body.string_value
+    assert body == "mail <email> and <email> now"
+
+
+def _example_config(tmp_path, replace=None):
+    text = (Path(__file__).resolve().parents[3] / "huginn.example.toml").read_text()
+    if replace:
+        assert replace[0] in text, "example config changed shape"
+        text = text.replace(*replace)
+    path = tmp_path / "huginn.toml"
+    path.write_text(text)
+    return path
+
+
+def test_request_timeout_is_read_from_the_shared_config(tmp_path):
+    cfg = hb.load_config(
+        _example_config(
+            tmp_path, ("request_timeout_ms = 10000", "request_timeout_ms = 250")
+        )
+    )
+    assert cfg["request_timeout"] == 0.25
+    assert hb.load_config(_example_config(tmp_path))["request_timeout"] == 10.0
+
+
+def test_zero_request_timeout_is_rejected_naming_the_key(tmp_path):
+    with pytest.raises(SystemExit, match="exporter.request_timeout_ms"):
+        hb.load_config(
+            _example_config(
+                tmp_path, ("request_timeout_ms = 10000", "request_timeout_ms = 0")
+            )
+        )
+
+
+def test_request_timeout_defaults_to_10_seconds_when_the_key_is_absent(tmp_path):
+    path = _example_config(tmp_path)
+    lines = [
+        ln
+        for ln in path.read_text().splitlines()
+        if not ln.startswith("request_timeout_ms")
+    ]
+    path.write_text("\n".join(lines) + "\n")
+    assert "request_timeout_ms" not in path.read_text()
+    assert hb.load_config(path)["request_timeout"] == 10.0

@@ -16,7 +16,6 @@ use crate::config::ExporterConfig;
 const MAX_ATTEMPTS: u32 = 5;
 const INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One unit of work in the export queue: an encoded `Export*ServiceRequest`.
 /// The queue holds encoded bytes, so the byte budget equals the memory in the queue.
@@ -155,7 +154,7 @@ pub fn spawn(
         rx,
         stop: stop_rx,
         client: reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
+            .timeout(Duration::from_millis(cfg.request_timeout_ms))
             .build()
             .expect("build HTTP client"),
         endpoint: cfg.endpoint.trim_end_matches('/').to_string(),
@@ -419,6 +418,7 @@ mod tests {
             batch_max_requests: 1,
             batch_max_wait_ms: 10,
             batch_max_bytes: 4 * 1024 * 1024,
+            request_timeout_ms: 10_000,
         }
     }
 
@@ -621,6 +621,44 @@ mod tests {
         handle
             .try_enqueue(logs_with_schema("exhausted"))
             .expect("the queue accepts a batch that needs the released budget");
+        task.shutdown(Duration::from_millis(100)).await;
+    }
+
+    /// A backend that accepts the connection and never answers must not wedge the exporter.
+    #[tokio::test]
+    async fn backend_that_never_answers_times_out_then_drops_and_releases_the_budget() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/otlp", listener.local_addr().unwrap());
+        let (conn_tx, mut conns) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            // Holds every accepted socket open and never reads or writes.
+            while let Ok((sock, _)) = listener.accept().await {
+                let _ = conn_tx.send(sock);
+            }
+        });
+        let mut c = cfg(endpoint);
+        c.request_timeout_ms = 100;
+        let metrics = ExportMetrics::new();
+        let item = logs_with_schema("never-answers");
+        let size = body_len(&item);
+        let (handle, task) = spawn(&c, vec![], 4, size, metrics.clone());
+        handle.try_enqueue(item).unwrap();
+        // The attempts take 5 x 100 ms plus the backoff of 1.5 s.
+        // Expected about 2 s (5 x 100 ms timeouts plus 1.5 s backoff). The limit
+        // only bounds a hang, so it leaves room for slow CI runners.
+        let _released = tokio::time::timeout(
+            Duration::from_secs(10),
+            Arc::clone(&handle.budget).acquire_many_owned(size as u32),
+        )
+        .await
+        .expect("byte budget is released after the timeouts")
+        .unwrap();
+        assert_eq!(metrics.dropped.get(), 1);
+        let mut attempts = 0;
+        while conns.try_recv().is_ok() {
+            attempts += 1;
+        }
+        assert_eq!(attempts, MAX_ATTEMPTS, "every attempt reached the backend");
         task.shutdown(Duration::from_millis(100)).await;
     }
 
