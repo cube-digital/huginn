@@ -52,15 +52,15 @@ The image uses a static musl binary on `gcr.io/distroless/static-debian12:nonroo
 `loadgen` sends synthetic OTLP load to Huginn and writes the measured latency.
 
 ```sh
-cargo run --release --bin loadgen -- \
-  --url http://127.0.0.1:4318/v1/logs --token dev-token \
+HUGINN_LOADGEN_TOKEN=dev-token cargo run --release --bin loadgen -- \
+  --url http://127.0.0.1:4318/v1/logs \
   --rate 1000 --duration 30 --records 10 --connections 8 --out result.csv
 ```
 
 | Option | Meaning |
 |--------|---------|
 | `--url` | Target ingest URL. |
-| `--token` | Project token. |
+| `--token` | Project token. Prefer the `HUGINN_LOADGEN_TOKEN` environment variable: an argument is visible to other local users in `ps`. The flag wins when both are set. |
 | `--rate` | Requests per second. |
 | `--duration` | Test length in seconds. |
 | `--records` | Records in each request. |

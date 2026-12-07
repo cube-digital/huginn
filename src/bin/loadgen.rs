@@ -27,11 +27,18 @@ struct Args {
     out: Option<String>,
 }
 
+/// Environment variable read for the token when `--token` is absent. Prefer it:
+/// a command-line argument is visible to other local users in `ps`.
+const TOKEN_ENV: &str = "HUGINN_LOADGEN_TOKEN";
+
 fn parse_args() -> Result<Args> {
-    parse_from(std::env::args().skip(1))
+    parse_from(std::env::args().skip(1), |name| std::env::var(name).ok())
 }
 
-fn parse_from(args: impl Iterator<Item = String>) -> Result<Args> {
+fn parse_from(
+    args: impl Iterator<Item = String>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Args> {
     let mut url = None;
     let mut token = None;
     let mut rate = None;
@@ -71,7 +78,9 @@ fn parse_from(args: impl Iterator<Item = String>) -> Result<Args> {
     }
     Ok(Args {
         url: url.context("--url is required")?,
-        token: token.context("--token is required")?,
+        token: token
+            .or_else(|| env(TOKEN_ENV).filter(|t| !t.is_empty()))
+            .with_context(|| format!("set {TOKEN_ENV} or pass --token"))?,
         rate,
         duration: duration.context("--duration is required")?,
         records,
@@ -249,7 +258,39 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Result<Args> {
-        parse_from(args.iter().map(|a| (*a).to_string()))
+        parse_with_env(args, None)
+    }
+
+    fn parse_with_env(args: &[&str], token_env: Option<&str>) -> Result<Args> {
+        parse_from(args.iter().map(|a| (*a).to_string()), |name| {
+            (name == TOKEN_ENV)
+                .then(|| token_env.map(str::to_string))
+                .flatten()
+        })
+    }
+
+    const BASE: [&str; 6] = ["--url", "http://x", "--rate", "5", "--duration", "2"];
+
+    #[test]
+    fn token_comes_from_the_environment_when_the_flag_is_absent() {
+        let args = parse_with_env(&BASE, Some("env-token")).ok().unwrap();
+        assert_eq!(args.token, "env-token");
+    }
+
+    #[test]
+    fn token_flag_overrides_the_environment() {
+        let mut argv = BASE.to_vec();
+        argv.extend(["--token", "flag-token"]);
+        let args = parse_with_env(&argv, Some("env-token")).ok().unwrap();
+        assert_eq!(args.token, "flag-token");
+    }
+
+    #[test]
+    fn missing_or_empty_token_is_an_error_naming_the_variable() {
+        for env in [None, Some("")] {
+            let err = parse_with_env(&BASE, env).err().unwrap();
+            assert!(format!("{err:#}").contains(TOKEN_ENV), "{err:#}");
+        }
     }
 
     #[test]
