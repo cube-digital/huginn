@@ -7,7 +7,7 @@
 ## Global Constraints
 
 - Rust edition 2024. Stable toolchain. No `unsafe`.
-- Heimdal CI runs `cargo fmt --all --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features`, `cargo deny check`. Every task must keep all four green.
+- Heimdall CI runs `cargo fmt --all --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --locked --all-features`, `cargo deny check`. Every task must keep all four green.
 - Only T0 changes `Cargo.toml` and `Cargo.lock`. If a later task needs a new dependency, stop and report it.
 - Every new dependency must have a license in `deny.toml` `allow`. Use `rustls`, not OpenSSL.
 - Tokens come only from environment variables. Never log a token.

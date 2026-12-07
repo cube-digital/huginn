@@ -1,4 +1,4 @@
-# cargo-deny policy. Heimdal rust-ci.yml runs `cargo deny check` by default.
+# cargo-deny policy. Heimdall rust-ci.yml runs `cargo deny check` by default.
 # cargo-deny's default license allow list is empty, so this file is required.
 
 [licenses]
