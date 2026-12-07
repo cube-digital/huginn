@@ -12,4 +12,4 @@ permissions:
 
 jobs:
   scorecard:
-    uses: cube-digital/heimdall/.github/workflows/scorecard.yml@v1
+    uses: cube-digital/heimdall/.github/workflows/scorecard.yml@v1.3.0

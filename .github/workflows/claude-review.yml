@@ -1,4 +1,4 @@
-name: AI PR Review
+name: AI Review
 
 on:
   pull_request:
@@ -8,14 +8,17 @@ permissions:
   contents: read
   pull-requests: write
   issues: write
+  # Required: the action authenticates to GitHub as its own App, and a
+  # reusable workflow cannot exceed its caller's permissions.
+  id-token: write
 
 jobs:
-  codex-review:
+  claude-review:
     if: github.event.pull_request.draft == false
-    uses: cube-digital/heimdall/.github/workflows/codex-pr-review.yml@v1
+    uses: cube-digital/heimdall/.github/workflows/claude-pr-review.yml@v1.3.0
     with:
       instructions-file: AGENTS.md
-      review-policy-file: .github/codex/review-policy.yml
+      review-policy-file: .github/claude/review-policy.yml
       review-profile: strict
       high-risk-paths: |
         src/tenant.rs
@@ -34,4 +37,4 @@ jobs:
         cargo deny check
       blocking: false
     secrets:
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
