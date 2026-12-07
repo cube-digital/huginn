@@ -68,7 +68,18 @@ pub struct TenantConfig {
 pub fn load(path: &Path) -> anyhow::Result<Config> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("cannot read config file {}", path.display()))?;
-    toml::from_str(&text).with_context(|| format!("cannot parse config file {}", path.display()))
+    parse(&text).with_context(|| format!("invalid config file {}", path.display()))
+}
+
+/// Parses config text and rejects values that would make Huginn misbehave.
+pub fn parse(text: &str) -> anyhow::Result<Config> {
+    let cfg: Config = toml::from_str(text).context("cannot parse config")?;
+    if cfg.exporter.request_timeout_ms == 0 {
+        // A zero timeout fails every export at once, and ingest still returns 200,
+        // so all telemetry would be dropped silently.
+        bail!("exporter.request_timeout_ms must be above 0");
+    }
+    Ok(cfg)
 }
 
 /// Returns `(tenant name, token)` pairs. Errors name the variable, never the value.
@@ -179,6 +190,7 @@ mod tests {
         assert_eq!(cfg.max_in_flight, 256);
         assert_eq!(cfg.queue_max_bytes, 64 * 1024 * 1024);
         assert_eq!(cfg.exporter.batch_max_bytes, 4 * 1024 * 1024);
+        assert_eq!(cfg.exporter.request_timeout_ms, 10_000);
         assert_eq!(cfg.tenants.len(), 1);
         assert_eq!(cfg.tenants[0].name, "billing-api");
         assert_eq!(cfg.tenants[0].burst, 4000);
@@ -193,6 +205,23 @@ mod tests {
         assert_eq!(cfg.max_in_flight, 256);
         assert_eq!(cfg.queue_max_bytes, 64 * 1024 * 1024);
         assert_eq!(cfg.exporter.batch_max_bytes, 4 * 1024 * 1024);
+    }
+
+    #[test]
+    fn zero_request_timeout_is_rejected_naming_the_key() {
+        let text = include_str!("../huginn.example.toml")
+            .replace("request_timeout_ms = 10000", "request_timeout_ms = 0");
+        assert!(
+            text.contains("request_timeout_ms = 0"),
+            "example config changed shape"
+        );
+        let err = parse(&text).expect_err("zero timeout must be rejected");
+        assert!(
+            format!("{err:#}").contains("exporter.request_timeout_ms"),
+            "{err:#}"
+        );
+        // The unmodified example still parses.
+        parse(include_str!("../huginn.example.toml")).expect("example config is valid");
     }
 
     fn headers_for(raw: &str) -> anyhow::Result<Vec<(String, String)>> {

@@ -208,7 +208,9 @@ impl std::io::Write for Capture {
     }
 }
 
-#[tokio::test]
+// current_thread is explicit: `set_default` only covers this thread, so a
+// multi-threaded runtime would miss logs written on other worker threads.
+#[tokio::test(flavor = "current_thread")]
 async fn rejected_token_value_never_appears_in_the_logs() {
     const MARKER: &str = "not-a-real-token-MARKER-7f3a";
     let buf = Arc::new(Mutex::new(Vec::new()));
@@ -225,7 +227,14 @@ async fn rejected_token_value_never_appears_in_the_logs() {
     let resp = send(&h.app, post_logs(Some(MARKER), PB, logs_request(&["x"]))).await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
+    // Prove the capture is live on this task, so an empty capture cannot make
+    // the absence check below pass vacuously.
+    tracing::warn!("capture-sentinel");
     let captured = String::from_utf8_lossy(&buf.lock().unwrap()).into_owned();
+    assert!(
+        captured.contains("capture-sentinel"),
+        "log capture is not active on the request task"
+    );
     assert!(
         !captured.contains(MARKER),
         "the rejected token value is in the logs: {captured}"

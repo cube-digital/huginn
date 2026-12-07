@@ -644,8 +644,10 @@ mod tests {
         let (handle, task) = spawn(&c, vec![], 4, size, metrics.clone());
         handle.try_enqueue(item).unwrap();
         // The attempts take 5 x 100 ms plus the backoff of 1.5 s.
+        // Expected about 2 s (5 x 100 ms timeouts plus 1.5 s backoff). The limit
+        // only bounds a hang, so it leaves room for slow CI runners.
         let _released = tokio::time::timeout(
-            Duration::from_secs(3),
+            Duration::from_secs(10),
             Arc::clone(&handle.budget).acquire_many_owned(size as u32),
         )
         .await
