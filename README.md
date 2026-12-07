@@ -21,7 +21,7 @@ Huginn accepts `POST /v1/traces` and `POST /v1/logs` with content type `applicat
 | 401 | The token is missing or unknown. |
 | 413 | The body is larger than `max_body_bytes`. |
 | 415 | The content type is not `application/x-protobuf`. |
-| 429 | The tenant is over quota, or the queue is full. The response has `Retry-After: 5`. |
+| 429 | Too many requests are in flight (`max_in_flight`), the tenant is over quota, or the queue is full (by count or by bytes). The response has `Retry-After: 5`. |
 
 Other endpoints: `GET /metrics` (Prometheus), `GET /healthz`, `GET /readyz`.
 
@@ -75,7 +75,8 @@ cargo run --release --bin loadgen -- \
 
 - `huginn_export_dropped_total` counts batches, not requests.
 - A request that is rejected because the queue is full still spends the tenant's quota.
-- Memory is bounded by queue length, not by bytes. The worst case is `queue_capacity` x `max_body_bytes`.
+- Memory is bounded in three places. Huginn buffers at most `max_in_flight` x `max_body_bytes` of request bodies (default 256 x 4 MiB). It decodes each body, so a decoded request can use more memory than its wire size. The export queue and the batch in flight hold at most `queue_max_bytes` of encoded data (default 64 MiB). The exporter adds one copy of a merged batch, up to `batch_max_bytes` (default 4 MiB). Set these values below the container memory limit.
+- A request with an unknown token gets 401 before Huginn reads the body.
 - Queued data is lost when Huginn restarts. Telemetry is best-effort.
 
 ## CI

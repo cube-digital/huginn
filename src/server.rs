@@ -22,6 +22,7 @@ use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::registry::Registry;
 use prost::Message;
+use tokio::sync::Semaphore;
 
 use crate::admission::Admission;
 use crate::config::Config;
@@ -57,6 +58,7 @@ struct Inner {
     pipeline: Pipeline,
     export: ExportHandle,
     max_body_bytes: usize,
+    inflight: Semaphore,
     registry: Registry,
     requests: Family<Labels, Counter>,
     records: Family<Labels, Counter>,
@@ -111,6 +113,7 @@ impl AppState {
             pipeline: Pipeline::new(),
             export,
             max_body_bytes: cfg.max_body_bytes,
+            inflight: Semaphore::new(cfg.max_in_flight.max(1)),
             registry,
             requests,
             records,
@@ -215,6 +218,8 @@ fn empty_response(signal: Signal) -> Vec<u8> {
 }
 
 /// Runs the checks in the documented order. Returns the record count on success.
+/// Order: content type (415), token (401), in-flight limit (429), body read (413),
+/// decode (400), tenant quota (429), queue (429).
 async fn handle(
     state: &AppState,
     req: Request,
@@ -225,12 +230,21 @@ async fn handle(
     if !is_protobuf(req.headers()) {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
-    let body: Bytes = Bytes::from_request(req, &())
-        .await
-        .map_err(|rejection| rejection.status())?;
+    // The token check comes before the body read. A client without a valid token
+    // makes Huginn buffer nothing.
     let Some(tenant) = tenant else {
         return Err(StatusCode::UNAUTHORIZED);
     };
+    // The permit stays until `handle` returns. It bounds the memory of the bodies
+    // that Huginn buffers and decodes at the same time.
+    let _permit = state
+        .0
+        .inflight
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let body: Bytes = Bytes::from_request(req, &())
+        .await
+        .map_err(|rejection| rejection.status())?;
     let (records, batch) = match signal {
         Signal::Logs => {
             let mut msg =
@@ -238,7 +252,7 @@ async fn handle(
             let records = Pipeline::count_logs(&msg);
             admit(state, tenant, records)?;
             state.0.pipeline.process_logs(&mut msg, name);
-            (records, Batch::Logs(msg))
+            (records, Batch::Logs(Bytes::from(msg.encode_to_vec())))
         }
         Signal::Traces => {
             let mut msg =
@@ -246,7 +260,7 @@ async fn handle(
             let records = Pipeline::count_spans(&msg);
             admit(state, tenant, records)?;
             state.0.pipeline.process_traces(&mut msg, name);
-            (records, Batch::Traces(msg))
+            (records, Batch::Traces(Bytes::from(msg.encode_to_vec())))
         }
     };
     state
@@ -293,5 +307,53 @@ async fn readyz(State(state): State<AppState>) -> StatusCode {
         StatusCode::OK
     } else {
         StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::export::{self, ExportMetrics};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn requests_over_the_in_flight_limit_get_429_without_waiting() {
+        let text = "listen = \"127.0.0.1:0\"\nmax_body_bytes = 1024\nqueue_capacity = 4\n\
+                    max_in_flight = 1\n[exporter]\nendpoint = \"http://127.0.0.1:1\"\n\
+                    batch_max_requests = 1\nbatch_max_wait_ms = 10\n\
+                    [[tenant]]\nname = \"a\"\ntoken_env = \"T\"\n\
+                    records_per_second = 100\nburst = 100\n";
+        let cfg: Config = toml::from_str(text).unwrap();
+        let tokens = vec![("a".to_string(), "tok-a".to_string())];
+        let metrics = ExportMetrics::new();
+        let (handle, _task) = export::spawn(
+            &cfg.exporter,
+            vec![],
+            cfg.queue_capacity,
+            cfg.queue_max_bytes,
+            metrics.clone(),
+        );
+        let state = AppState::new(&cfg, tokens, handle, metrics);
+        let app = router(state.clone());
+        let post = |token: &str| {
+            Request::post("/v1/logs")
+                .header(header::CONTENT_TYPE, PROTOBUF)
+                .header(TOKEN_HEADER, token)
+                .body(Body::empty())
+                .unwrap()
+        };
+
+        // Another request holds the only permit.
+        let permit = state.0.inflight.try_acquire().unwrap();
+        let resp = app.clone().oneshot(post("tok-a")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(resp.headers()[header::RETRY_AFTER], "5");
+        // An unknown token gets 401 and needs no permit.
+        let resp = app.clone().oneshot(post("wrong")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        // The permit is free again.
+        drop(permit);
+        let resp = app.oneshot(post("tok-a")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }

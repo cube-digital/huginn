@@ -23,7 +23,13 @@ async fn main() -> anyhow::Result<()> {
     let headers = config::exporter_headers(&cfg, env)?;
 
     let metrics = ExportMetrics::new();
-    let (handle, task) = export::spawn(&cfg.exporter, headers, cfg.queue_capacity, metrics.clone());
+    let (handle, task) = export::spawn(
+        &cfg.exporter,
+        headers,
+        cfg.queue_capacity,
+        cfg.queue_max_bytes,
+        metrics.clone(),
+    );
     let state = AppState::new(&cfg, tokens, handle, metrics);
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen)

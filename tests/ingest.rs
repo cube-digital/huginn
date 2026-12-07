@@ -54,9 +54,19 @@ async fn fake_backend(hang: bool) -> (String, mpsc::UnboundedReceiver<Seen>) {
 
 /// `tenants` holds (name, token, records per second, burst).
 async fn harness(hang: bool, queue_capacity: usize, tenants: &[(&str, &str, u32, u32)]) -> Harness {
+    harness_with(hang, queue_capacity, "", tenants).await
+}
+
+/// `extra` holds more top-level config lines.
+async fn harness_with(
+    hang: bool,
+    queue_capacity: usize,
+    extra: &str,
+    tenants: &[(&str, &str, u32, u32)],
+) -> Harness {
     let (endpoint, seen) = fake_backend(hang).await;
     let mut text = format!(
-        "listen = \"127.0.0.1:0\"\nmax_body_bytes = 65536\nqueue_capacity = {queue_capacity}\n\
+        "listen = \"127.0.0.1:0\"\nmax_body_bytes = 65536\nqueue_capacity = {queue_capacity}\n{extra}\n\
          [exporter]\nendpoint = \"{endpoint}\"\nbatch_max_requests = 1\nbatch_max_wait_ms = 10\n"
     );
     for (i, (name, _, rps, burst)) in tenants.iter().enumerate() {
@@ -72,7 +82,13 @@ async fn harness(hang: bool, queue_capacity: usize, tenants: &[(&str, &str, u32,
     };
     let tokens = config::resolve_tokens(&cfg, env).unwrap();
     let metrics = ExportMetrics::new();
-    let (handle, task) = export::spawn(&cfg.exporter, vec![], cfg.queue_capacity, metrics.clone());
+    let (handle, task) = export::spawn(
+        &cfg.exporter,
+        vec![],
+        cfg.queue_capacity,
+        cfg.queue_max_bytes,
+        metrics.clone(),
+    );
     let app = server::router(AppState::new(&cfg, tokens, handle, metrics));
     Harness {
         app,
@@ -198,6 +214,42 @@ async fn full_queue_gives_429_with_retry_after() {
     assert_eq!(resp.headers()["retry-after"], "5");
     let ready = send(&h.app, Request::get("/readyz").body(Body::empty()).unwrap()).await;
     assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn unknown_token_with_oversized_body_gets_401_not_413() {
+    let h = harness(false, 8, &[("a", "tok-a", 100, 100)]).await;
+    // The body is above max_body_bytes (65536). The token check comes first.
+    let resp = send(&h.app, post_logs(Some("wrong"), PB, vec![0; 70_000])).await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let resp = send(&h.app, post_logs(None, PB, vec![0; 70_000])).await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn queue_byte_budget_gives_429_before_the_count_limit() {
+    // 1000 slots by count, but a budget of 300 bytes. One request is about 60 bytes.
+    let mut h = harness_with(
+        true,
+        1000,
+        "queue_max_bytes = 300",
+        &[("a", "tok-a", 100_000, 100_000)],
+    )
+    .await;
+    let body = logs_request(&["x"]);
+    let resp = send(&h.app, post_logs(Some("tok-a"), PB, body.clone())).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    recv(&mut h.seen).await;
+    let mut accepted = 1;
+    let mut last = StatusCode::OK;
+    while last == StatusCode::OK && accepted < 50 {
+        last = send(&h.app, post_logs(Some("tok-a"), PB, body.clone()))
+            .await
+            .status();
+        accepted += 1;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    assert!(accepted < 20, "bytes, not count, must stop the queue");
 }
 
 #[tokio::test]

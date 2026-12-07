@@ -12,6 +12,12 @@ pub struct Config {
     pub listen: String,
     pub max_body_bytes: usize,
     pub queue_capacity: usize,
+    /// Maximum number of ingest requests that Huginn handles at the same time.
+    #[serde(default = "default_max_in_flight")]
+    pub max_in_flight: usize,
+    /// Maximum number of encoded bytes in the export queue and the batch in flight.
+    #[serde(default = "default_queue_max_bytes")]
+    pub queue_max_bytes: usize,
     pub exporter: ExporterConfig,
     #[serde(rename = "tenant", default)]
     pub tenants: Vec<TenantConfig>,
@@ -25,6 +31,21 @@ pub struct ExporterConfig {
     pub headers_env: Option<String>,
     pub batch_max_requests: usize,
     pub batch_max_wait_ms: u64,
+    /// Maximum size of one merged batch in encoded bytes.
+    #[serde(default = "default_batch_max_bytes")]
+    pub batch_max_bytes: usize,
+}
+
+fn default_max_in_flight() -> usize {
+    256
+}
+
+fn default_queue_max_bytes() -> usize {
+    64 * 1024 * 1024
+}
+
+fn default_batch_max_bytes() -> usize {
+    4 * 1024 * 1024
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -116,9 +137,23 @@ mod tests {
         assert_eq!(cfg.listen, "0.0.0.0:4318");
         assert_eq!(cfg.queue_capacity, 1024);
         assert_eq!(cfg.exporter.batch_max_requests, 512);
+        assert_eq!(cfg.max_in_flight, 256);
+        assert_eq!(cfg.queue_max_bytes, 64 * 1024 * 1024);
+        assert_eq!(cfg.exporter.batch_max_bytes, 4 * 1024 * 1024);
         assert_eq!(cfg.tenants.len(), 1);
         assert_eq!(cfg.tenants[0].name, "billing-api");
         assert_eq!(cfg.tenants[0].burst, 4000);
+    }
+
+    #[test]
+    fn config_without_the_memory_keys_uses_defaults() {
+        let text = "listen = \"127.0.0.1:0\"\nmax_body_bytes = 1024\nqueue_capacity = 4\n\
+                    [exporter]\nendpoint = \"http://localhost\"\n\
+                    batch_max_requests = 1\nbatch_max_wait_ms = 10\n";
+        let cfg: Config = toml::from_str(text).unwrap();
+        assert_eq!(cfg.max_in_flight, 256);
+        assert_eq!(cfg.queue_max_bytes, 64 * 1024 * 1024);
+        assert_eq!(cfg.exporter.batch_max_bytes, 4 * 1024 * 1024);
     }
 
     #[test]
