@@ -224,13 +224,44 @@ mod tests {
         }
     }
 
+    fn tenant(name: &str, var: &str) -> TenantConfig {
+        TenantConfig {
+            name: name.to_string(),
+            token_env: var.to_string(),
+            records_per_second: 1,
+            burst: 1,
+        }
+    }
+
+    fn two_tenants(a: (&str, &str), b: (&str, &str)) -> Config {
+        let mut cfg = example();
+        cfg.tenants = vec![tenant(a.0, a.1), tenant(b.0, b.1)];
+        cfg
+    }
+
     #[test]
     fn missing_token_variable_fails_without_leaking_a_value() {
-        let cfg = example();
-        let err = resolve_tokens(&cfg, |_| None).unwrap_err().to_string();
-        assert!(err.contains("HUGINN_TOKEN_BILLING_API"));
-        let env = |k: &str| (k == "OTHER").then(|| "secret-token-value".to_string());
+        let cfg = two_tenants(("alpha", "TOKEN_ALPHA"), ("beta", "TOKEN_BETA"));
+        let env = |k: &str| (k == "TOKEN_ALPHA").then(|| "fake-token-alpha-1111".to_string());
         let err = resolve_tokens(&cfg, env).unwrap_err().to_string();
-        assert!(!err.contains("secret-token-value"));
+        assert!(err.contains("TOKEN_BETA"), "{err}");
+        assert!(!err.contains("fake-token-alpha-1111"), "{err}");
+    }
+
+    #[test]
+    fn duplicate_token_is_rejected_without_printing_it() {
+        let cfg = two_tenants(("alpha", "TOKEN_ALPHA"), ("beta", "TOKEN_BETA"));
+        let env = |_: &str| Some("fake-shared-token-2222".to_string());
+        let err = resolve_tokens(&cfg, env).unwrap_err().to_string();
+        assert!(err.contains("TOKEN_BETA"), "{err}");
+        assert!(!err.contains("fake-shared-token-2222"), "{err}");
+    }
+
+    #[test]
+    fn duplicate_tenant_name_is_rejected() {
+        let cfg = two_tenants(("alpha", "TOKEN_ONE"), ("alpha", "TOKEN_TWO"));
+        let env = |k: &str| Some(format!("fake-token-for-{k}"));
+        let err = resolve_tokens(&cfg, env).unwrap_err().to_string();
+        assert!(err.contains("duplicate tenant name alpha"), "{err}");
     }
 }

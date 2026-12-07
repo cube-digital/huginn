@@ -92,4 +92,17 @@ mod tests {
         assert!(!a.try_acquire(TenantId(0), 1, t0));
         assert!(a.try_acquire(TenantId(1), 5, t0));
     }
+
+    #[test]
+    fn batch_larger_than_burst_is_admitted_only_when_the_bucket_is_full() {
+        let a = Admission::new(&[(5, 10)]);
+        let t0 = Instant::now();
+        let id = TenantId(0);
+        assert!(a.try_acquire(id, 25, t0));
+        // After 1 s the bucket holds 5 of 10 tokens: not full.
+        assert!(!a.try_acquire(id, 25, t0 + Duration::from_secs(1)));
+        // 1 s more reaches 10 tokens: full again.
+        assert!(a.try_acquire(id, 25, t0 + Duration::from_secs(2)));
+        assert!(!a.try_acquire(id, 1, t0 + Duration::from_secs(2)));
+    }
 }
