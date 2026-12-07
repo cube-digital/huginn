@@ -7,4 +7,4 @@ permissions:
   contents: read
 jobs:
   ci:
-    uses: cube-digital/heimdall/.github/workflows/rust-ci.yml@v1.3.0
+    uses: cube-digital/heimdall/.github/workflows/rust-ci.yml@v2.0.0

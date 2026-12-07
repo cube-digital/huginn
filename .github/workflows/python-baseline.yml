@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   baseline:
-    uses: cube-digital/heimdall/.github/workflows/python-django-ci.yml@v1.3.0
+    uses: cube-digital/heimdall/.github/workflows/python-django-ci.yml@v2.0.0
     with:
       python-version: "3.13"
       install-command: cd baseline/python && uv sync --locked --group dev
