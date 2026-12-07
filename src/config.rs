@@ -97,7 +97,8 @@ pub fn resolve_tokens(
 }
 
 /// Parses `k1=v1,k2=v2` from the variable named by `headers_env`.
-/// An absent variable gives an empty list.
+/// Values are percent-decoded (`%20` gives a space), as in `OTEL_EXPORTER_OTLP_HEADERS`.
+/// An absent variable gives an empty list. Errors name the variable, never a value.
 pub fn exporter_headers(
     cfg: &Config,
     env: impl Fn(&str) -> Option<String>,
@@ -117,9 +118,40 @@ pub fn exporter_headers(
         if k.is_empty() {
             bail!("empty header name in environment variable {var}");
         }
-        out.push((k.to_string(), v.trim().to_string()));
+        let Some(v) = percent_decode(v.trim()) else {
+            bail!("invalid percent-encoding in a header value in environment variable {var}");
+        };
+        out.push((k.to_string(), v));
     }
     Ok(out)
+}
+
+/// Decodes `%XX` escapes. Returns `None` for a bad escape or for bytes that are not UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = hex_digit(*bytes.get(i + 1)?)?;
+            let lo = hex_digit(*bytes.get(i + 2)?)?;
+            out.push(hi << 4 | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_digit(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -154,6 +186,42 @@ mod tests {
         assert_eq!(cfg.max_in_flight, 256);
         assert_eq!(cfg.queue_max_bytes, 64 * 1024 * 1024);
         assert_eq!(cfg.exporter.batch_max_bytes, 4 * 1024 * 1024);
+    }
+
+    fn headers_for(raw: &str) -> anyhow::Result<Vec<(String, String)>> {
+        let mut cfg = example();
+        cfg.exporter.headers_env = Some("H".to_string());
+        let raw = raw.to_string();
+        exporter_headers(&cfg, |k| (k == "H").then(|| raw.clone()))
+    }
+
+    #[test]
+    fn header_values_are_percent_decoded() {
+        let got =
+            headers_for("Authorization=Basic%20abc, x-plain=v1,x-pct=100%25%2Fa%2fb").unwrap();
+        assert_eq!(
+            got,
+            vec![
+                ("Authorization".to_string(), "Basic abc".to_string()),
+                ("x-plain".to_string(), "v1".to_string()),
+                ("x-pct".to_string(), "100%/a/b".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_percent_escape_is_a_config_error_without_the_value() {
+        for raw in [
+            "Authorization=Basic%2",
+            "Authorization=Basic%zz-SECRET",
+            "Authorization=Basic%",
+            "Authorization=%ff-SECRET",
+        ] {
+            let err = headers_for(raw).unwrap_err().to_string();
+            assert!(err.contains("variable H"), "{err}");
+            assert!(!err.contains("Basic"), "{err}");
+            assert!(!err.contains("SECRET"), "{err}");
+        }
     }
 
     #[test]

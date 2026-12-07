@@ -6,7 +6,7 @@ max_in_flight = 256            # ingest requests handled at the same time; more 
 
 [exporter]
 endpoint = "https://otlp-gateway.example.com/otlp"
-headers_env = "HUGINN_EXPORTER_HEADERS"   # "k1=v1,k2=v2", same format as OTEL_EXPORTER_OTLP_HEADERS
+headers_env = "HUGINN_EXPORTER_HEADERS"   # "k1=v1,k2=v2"; values are percent-decoded (%20 is a space), as in OTEL_EXPORTER_OTLP_HEADERS
 batch_max_requests = 512
 batch_max_wait_ms = 1000
 batch_max_bytes = 4194304      # largest merged batch in encoded bytes (4 MiB)

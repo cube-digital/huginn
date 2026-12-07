@@ -30,11 +30,11 @@ Other endpoints: `GET /metrics` (Prometheus), `GET /healthz`, `GET /readyz`.
 ```sh
 cp huginn.example.toml huginn.toml
 export HUGINN_TOKEN_BILLING_API=dev-token
-export HUGINN_EXPORTER_HEADERS="authorization=Bearer backend-token"
+export HUGINN_EXPORTER_HEADERS="authorization=Bearer%20backend-token"
 HUGINN_CONFIG=./huginn.toml cargo run --release --bin huginn
 ```
 
-Edit `exporter.endpoint` in `huginn.toml` to point to your backend. Huginn reads the config path from `HUGINN_CONFIG` (default `./huginn.toml`). Each `token_env` and the `headers_env` name an environment variable. Tokens come only from the environment.
+Edit `exporter.endpoint` in `huginn.toml` to point to your backend. Huginn reads the config path from `HUGINN_CONFIG` (default `./huginn.toml`). Each `token_env` and the `headers_env` name an environment variable. Tokens come only from the environment. The `headers_env` value has the format `k1=v1,k2=v2`. Huginn percent-decodes the values (`%20` is a space), as in `OTEL_EXPORTER_OTLP_HEADERS`. A bad `%` escape stops the start. The error names the variable, not the value.
 
 Docker:
 
@@ -42,7 +42,7 @@ Docker:
 docker build -t huginn:dev .
 docker run --rm -p 4318:4318 -v "$PWD/huginn.toml:/huginn.toml:ro" \
   -e HUGINN_CONFIG=/huginn.toml -e HUGINN_TOKEN_BILLING_API=dev-token \
-  -e HUGINN_EXPORTER_HEADERS="authorization=Bearer backend-token" huginn:dev
+  -e HUGINN_EXPORTER_HEADERS="authorization=Bearer%20backend-token" huginn:dev
 ```
 
 The image uses a static musl binary on `gcr.io/distroless/static-debian12:nonroot`.
