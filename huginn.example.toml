@@ -1,0 +1,15 @@
+listen = "0.0.0.0:4318"
+max_body_bytes = 4194304
+queue_capacity = 1024
+
+[exporter]
+endpoint = "https://otlp-gateway.example.com/otlp"
+headers_env = "HUGINN_EXPORTER_HEADERS"   # "k1=v1,k2=v2", same format as OTEL_EXPORTER_OTLP_HEADERS
+batch_max_requests = 512
+batch_max_wait_ms = 1000
+
+[[tenant]]
+name = "billing-api"
+token_env = "HUGINN_TOKEN_BILLING_API"
+records_per_second = 2000
+burst = 4000
