@@ -93,3 +93,16 @@ async def test_full_queue_gets_429_with_retry_after(make_client):
     assert resp.status == 429
     assert resp.headers["Retry-After"] == "5"
     assert queue.qsize() == 1
+
+
+async def test_upper_and_mixed_case_emails_are_redacted(make_client):
+    client, queue = await make_client()
+    req = ExportLogsServiceRequest()
+    rec = req.resource_logs.add().scope_logs.add().log_records.add()
+    rec.body.string_value = "mail ALICE@EXAMPLE.COM and Bob.Smith@Corp.Io now"
+    resp = await client.post("/v1/logs", data=req.SerializeToString(), headers=HEADERS)
+    assert resp.status == 200
+    _, payload, _ = queue.get_nowait()
+    out = ExportLogsServiceRequest.FromString(payload)
+    body = out.resource_logs[0].scope_logs[0].log_records[0].body.string_value
+    assert body == "mail <email> and <email> now"

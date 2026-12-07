@@ -34,6 +34,9 @@ pub struct ExporterConfig {
     /// Maximum size of one merged batch in encoded bytes.
     #[serde(default = "default_batch_max_bytes")]
     pub batch_max_bytes: usize,
+    /// Time limit for one export HTTP request in milliseconds.
+    #[serde(default = "default_request_timeout_ms")]
+    pub request_timeout_ms: u64,
 }
 
 fn default_max_in_flight() -> usize {
@@ -42,6 +45,10 @@ fn default_max_in_flight() -> usize {
 
 fn default_queue_max_bytes() -> usize {
     64 * 1024 * 1024
+}
+
+fn default_request_timeout_ms() -> u64 {
+    10_000
 }
 
 fn default_batch_max_bytes() -> usize {

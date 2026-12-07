@@ -10,6 +10,7 @@ headers_env = "HUGINN_EXPORTER_HEADERS"   # "k1=v1,k2=v2"; values are percent-de
 batch_max_requests = 512
 batch_max_wait_ms = 1000
 batch_max_bytes = 4194304      # largest merged batch in encoded bytes (4 MiB)
+request_timeout_ms = 10000     # time limit for one export HTTP request; a timeout counts as a failed attempt
 
 [[tenant]]
 name = "billing-api"

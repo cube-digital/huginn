@@ -74,6 +74,7 @@ HUGINN_LOADGEN_TOKEN=dev-token cargo run --release --bin loadgen -- \
 ## Known limits of the first slice
 
 - `huginn_export_dropped_total` counts batches, not requests.
+- Each export HTTP request has a time limit, `exporter.request_timeout_ms` (default 10000). A timeout counts as a failed attempt. The exporter retries up to 5 times, then drops the batch and releases its bytes.
 - A request that is rejected because the queue is full still spends the tenant's quota.
 - Memory is bounded in three places. Huginn buffers at most `max_in_flight` x `max_body_bytes` of request bodies (default 256 x 4 MiB). It decodes each body, so a decoded request can use more memory than its wire size. The export queue and the batch in flight hold at most `queue_max_bytes` of encoded data (default 64 MiB). The exporter adds one copy of a merged batch, up to `batch_max_bytes` (default 4 MiB). Set these values below the container memory limit.
 - A request with an unknown token gets 401 before Huginn reads the body.
