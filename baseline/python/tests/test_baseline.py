@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
@@ -21,6 +23,7 @@ def make_cfg(queue_capacity=4):
         "batch_max_requests": 1,
         "batch_max_wait": 0.01,
         "batch_max_bytes": 1 << 20,
+        "request_timeout": 10.0,
         "tenants": [
             {"name": "a", "token_env": "T", "records_per_second": 100, "burst": 100}
         ],
@@ -106,3 +109,32 @@ async def test_upper_and_mixed_case_emails_are_redacted(make_client):
     out = ExportLogsServiceRequest.FromString(payload)
     body = out.resource_logs[0].scope_logs[0].log_records[0].body.string_value
     assert body == "mail <email> and <email> now"
+
+
+def _example_config(tmp_path, replace=None):
+    text = (Path(__file__).resolve().parents[3] / "huginn.example.toml").read_text()
+    if replace:
+        assert replace[0] in text, "example config changed shape"
+        text = text.replace(*replace)
+    path = tmp_path / "huginn.toml"
+    path.write_text(text)
+    return path
+
+
+def test_request_timeout_is_read_from_the_shared_config(tmp_path):
+    cfg = hb.load_config(
+        _example_config(
+            tmp_path, ("request_timeout_ms = 10000", "request_timeout_ms = 250")
+        )
+    )
+    assert cfg["request_timeout"] == 0.25
+    assert hb.load_config(_example_config(tmp_path))["request_timeout"] == 10.0
+
+
+def test_zero_request_timeout_is_rejected_naming_the_key(tmp_path):
+    with pytest.raises(SystemExit, match="exporter.request_timeout_ms"):
+        hb.load_config(
+            _example_config(
+                tmp_path, ("request_timeout_ms = 10000", "request_timeout_ms = 0")
+            )
+        )
