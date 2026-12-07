@@ -54,7 +54,7 @@ The image uses a static musl binary on `gcr.io/distroless/static-debian12:nonroo
 ```sh
 cargo run --release --bin loadgen -- \
   --url http://127.0.0.1:4318/v1/logs --token dev-token \
-  --rate 1000 --duration 30 --records 10 --connections 8 --out result.json
+  --rate 1000 --duration 30 --records 10 --connections 8 --out result.csv
 ```
 
 | Option | Meaning |
@@ -62,10 +62,10 @@ cargo run --release --bin loadgen -- \
 | `--url` | Target ingest URL. |
 | `--token` | Project token. |
 | `--rate` | Requests per second. |
-| `--duration` | Test length. |
+| `--duration` | Test length in seconds. |
 | `--records` | Records in each request. |
-| `--connections` | Concurrent connections. |
-| `--out` | Output file for the result. |
+| `--connections` | Limit of requests in flight. |
+| `--out` | Output file for the result (CSV). |
 
 ## Metrics
 
@@ -78,6 +78,8 @@ cargo run --release --bin loadgen -- \
 - Memory is bounded in three places. Huginn buffers at most `max_in_flight` x `max_body_bytes` of request bodies (default 256 x 4 MiB). It decodes each body, so a decoded request can use more memory than its wire size. The export queue and the batch in flight hold at most `queue_max_bytes` of encoded data (default 64 MiB). The exporter adds one copy of a merged batch, up to `batch_max_bytes` (default 4 MiB). Set these values below the container memory limit.
 - A request with an unknown token gets 401 before Huginn reads the body.
 - Queued data is lost when Huginn restarts. Telemetry is best-effort.
+- Shutdown does not bound slow open connections. Huginn waits for every open connection before it drains the queue. One stalled client can delay the drain until the orchestrator sends SIGKILL.
+- Only the resource attribute `huginn.project` is authoritative. A client can still set `huginn.project` on scope or record attributes.
 
 ## CI
 
