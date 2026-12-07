@@ -138,3 +138,15 @@ def test_zero_request_timeout_is_rejected_naming_the_key(tmp_path):
                 tmp_path, ("request_timeout_ms = 10000", "request_timeout_ms = 0")
             )
         )
+
+
+def test_request_timeout_defaults_to_10_seconds_when_the_key_is_absent(tmp_path):
+    path = _example_config(tmp_path)
+    lines = [
+        ln
+        for ln in path.read_text().splitlines()
+        if not ln.startswith("request_timeout_ms")
+    ]
+    path.write_text("\n".join(lines) + "\n")
+    assert "request_timeout_ms" not in path.read_text()
+    assert hb.load_config(path)["request_timeout"] == 10.0

@@ -190,7 +190,6 @@ mod tests {
         assert_eq!(cfg.max_in_flight, 256);
         assert_eq!(cfg.queue_max_bytes, 64 * 1024 * 1024);
         assert_eq!(cfg.exporter.batch_max_bytes, 4 * 1024 * 1024);
-        assert_eq!(cfg.exporter.request_timeout_ms, 10_000);
         assert_eq!(cfg.tenants.len(), 1);
         assert_eq!(cfg.tenants[0].name, "billing-api");
         assert_eq!(cfg.tenants[0].burst, 4000);
@@ -205,6 +204,8 @@ mod tests {
         assert_eq!(cfg.max_in_flight, 256);
         assert_eq!(cfg.queue_max_bytes, 64 * 1024 * 1024);
         assert_eq!(cfg.exporter.batch_max_bytes, 4 * 1024 * 1024);
+        // Existing deployments have no request_timeout_ms key: pin its default.
+        assert_eq!(cfg.exporter.request_timeout_ms, 10_000);
     }
 
     #[test]
