@@ -28,6 +28,10 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args> {
+    parse_from(std::env::args().skip(1))
+}
+
+fn parse_from(args: impl Iterator<Item = String>) -> Result<Args> {
     let mut url = None;
     let mut token = None;
     let mut rate = None;
@@ -35,10 +39,11 @@ fn parse_args() -> Result<Args> {
     let mut records = 50usize;
     let mut connections = 64usize;
     let mut out = None;
-    let mut it = std::env::args().skip(1);
-    while let Some(flag) = it.next() {
+    let mut it = args.enumerate();
+    while let Some((pos, flag)) = it.next() {
         let mut value = || {
             it.next()
+                .map(|(_, v)| v)
                 .with_context(|| format!("missing value for {flag}"))
         };
         match flag.as_str() {
@@ -49,7 +54,12 @@ fn parse_args() -> Result<Args> {
             "--records" => records = value()?.parse().context("bad --records")?,
             "--connections" => connections = value()?.parse().context("bad --connections")?,
             "--out" => out = Some(value()?),
-            other => bail!("unknown flag {other}"),
+            // Never print the argument. A misplaced value can be the token.
+            _ => bail!(
+                "unknown argument at position {} (counted from 1); expected one of \
+                 --url --token --rate --duration --records --connections --out",
+                pos + 1
+            ),
         }
     }
     let rate = rate.context("--rate is required")?;
@@ -232,4 +242,44 @@ async fn main() -> Result<()> {
         std::fs::write(path, csv).with_context(|| format!("write {path}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Args> {
+        parse_from(args.iter().map(|a| (*a).to_string()))
+    }
+
+    #[test]
+    fn unknown_argument_error_names_the_position_and_never_the_text() {
+        let err = parse(&["--url", "http://x", "--token=SECRET-VALUE"])
+            .err()
+            .unwrap();
+        let text = format!("{err:#}");
+        assert!(text.contains("position 3"), "{text}");
+        assert!(!text.contains("SECRET-VALUE"), "{text}");
+        // A value that shifts into the flag position is not echoed either.
+        let err = parse(&["--url", "http://x", "SECRET-VALUE"]).err().unwrap();
+        assert!(!format!("{err:#}").contains("SECRET-VALUE"));
+    }
+
+    #[test]
+    fn known_arguments_parse() {
+        let args = parse(&[
+            "--url",
+            "http://x",
+            "--token",
+            "t",
+            "--rate",
+            "5",
+            "--duration",
+            "2",
+        ])
+        .ok()
+        .unwrap();
+        assert_eq!(args.url, "http://x");
+        assert_eq!(args.duration, 2);
+    }
 }
