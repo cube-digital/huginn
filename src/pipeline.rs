@@ -47,15 +47,24 @@ impl Pipeline {
     }
 
     /// Redacts and tags the request. Returns the record count.
+    ///
+    /// Redaction covers the log body, the names, and the string attributes of
+    /// records, scopes and resources. Resource attributes are redacted before
+    /// the project attribute is set.
     pub fn process_logs(&self, req: &mut ExportLogsServiceRequest, project: &str) -> u32 {
         for rl in &mut req.resource_logs {
+            self.redact_resource(&mut rl.resource);
             set_project(&mut rl.resource, project);
             for sl in &mut rl.scope_logs {
+                if let Some(scope) = &mut sl.scope {
+                    self.redact_attrs(&mut scope.attributes);
+                }
                 for rec in &mut sl.log_records {
                     if let Some(body) = &mut rec.body {
                         self.redact_value(body);
                     }
                     self.redact_attrs(&mut rec.attributes);
+                    self.redact_str(&mut rec.event_name);
                 }
             }
         }
@@ -63,19 +72,47 @@ impl Pipeline {
     }
 
     /// Redacts and tags the request. Returns the span count.
+    ///
+    /// Redaction covers span names, status messages, event names, and the string
+    /// attributes of spans, events, links, scopes and resources. IDs and numbers
+    /// stay unchanged.
     pub fn process_traces(&self, req: &mut ExportTraceServiceRequest, project: &str) -> u32 {
         for rs in &mut req.resource_spans {
+            self.redact_resource(&mut rs.resource);
             set_project(&mut rs.resource, project);
             for ss in &mut rs.scope_spans {
+                if let Some(scope) = &mut ss.scope {
+                    self.redact_attrs(&mut scope.attributes);
+                }
                 for span in &mut ss.spans {
+                    self.redact_str(&mut span.name);
+                    if let Some(status) = &mut span.status {
+                        self.redact_str(&mut status.message);
+                    }
                     self.redact_attrs(&mut span.attributes);
                     for ev in &mut span.events {
+                        self.redact_str(&mut ev.name);
                         self.redact_attrs(&mut ev.attributes);
+                    }
+                    for link in &mut span.links {
+                        self.redact_attrs(&mut link.attributes);
                     }
                 }
             }
         }
         Self::count_spans(req)
+    }
+
+    fn redact_resource(&self, resource: &mut Option<Resource>) {
+        if let Some(res) = resource {
+            self.redact_attrs(&mut res.attributes);
+        }
+    }
+
+    fn redact_str(&self, s: &mut String) {
+        if self.email.is_match(s) {
+            *s = self.email.replace_all(s, "<email>").into_owned();
+        }
     }
 
     fn redact_attrs(&self, attrs: &mut [KeyValue]) {
@@ -88,11 +125,7 @@ impl Pipeline {
 
     fn redact_value(&self, v: &mut AnyValue) {
         match &mut v.value {
-            Some(Value::StringValue(s)) => {
-                if self.email.is_match(s) {
-                    *s = self.email.replace_all(s, "<email>").into_owned();
-                }
-            }
+            Some(Value::StringValue(s)) => self.redact_str(s),
             Some(Value::ArrayValue(a)) => {
                 for item in &mut a.values {
                     self.redact_value(item);
@@ -121,9 +154,12 @@ fn set_project(resource: &mut Option<Resource>, project: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opentelemetry_proto::tonic::common::v1::{ArrayValue, KeyValueList};
+    use opentelemetry_proto::tonic::common::v1::{ArrayValue, InstrumentationScope, KeyValueList};
     use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
-    use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span, span::Event};
+    use opentelemetry_proto::tonic::trace::v1::{
+        ResourceSpans, ScopeSpans, Span, Status,
+        span::{Event, Link},
+    };
 
     fn s(v: &str) -> AnyValue {
         AnyValue {
@@ -161,10 +197,14 @@ mod tests {
         ExportLogsServiceRequest {
             resource_logs: vec![ResourceLogs {
                 resource: Some(Resource {
-                    attributes: vec![kv(PROJECT_KEY, s("old"))],
+                    attributes: vec![kv(PROJECT_KEY, s("old")), kv("owner", s("res@example.com"))],
                     ..Default::default()
                 }),
                 scope_logs: vec![ScopeLogs {
+                    scope: Some(InstrumentationScope {
+                        attributes: vec![kv("maintainer", s("scope@example.com"))],
+                        ..Default::default()
+                    }),
                     log_records: vec![rec],
                     ..Default::default()
                 }],
@@ -193,15 +233,32 @@ mod tests {
                 kv("count", int(42)),
             ],
             events: vec![Event {
+                name: "sent to frank@example.com".into(),
                 attributes: vec![kv("who", s("erin@example.com"))],
                 ..Default::default()
             }],
+            links: vec![Link {
+                attributes: vec![kv("peer", s("link@example.com"))],
+                ..Default::default()
+            }],
+            name: "GET /users/gina@example.com".into(),
+            status: Some(Status {
+                message: "failed for hank@example.com".into(),
+                code: 2,
+            }),
             ..Default::default()
         };
         ExportTraceServiceRequest {
             resource_spans: vec![ResourceSpans {
-                resource: None,
+                resource: Some(Resource {
+                    attributes: vec![kv("owner", s("res@example.com"))],
+                    ..Default::default()
+                }),
                 scope_spans: vec![ScopeSpans {
+                    scope: Some(InstrumentationScope {
+                        attributes: vec![kv("maintainer", s("scope@example.com"))],
+                        ..Default::default()
+                    }),
                     spans: vec![span],
                     ..Default::default()
                 }],
@@ -221,6 +278,12 @@ mod tests {
             panic!("expected kvlist");
         };
         assert_eq!(l.values[0].value, Some(s("contact <email> now")));
+        let rl = &req.resource_logs[0];
+        let res_attrs = &rl.resource.as_ref().unwrap().attributes;
+        let owner = res_attrs.iter().find(|kv| kv.key == "owner").unwrap();
+        assert_eq!(owner.value, Some(s("<email>")));
+        let scope = rl.scope_logs[0].scope.as_ref().unwrap();
+        assert_eq!(scope.attributes[0].value, Some(s("<email>")));
 
         let mut treq = trace_request();
         assert_eq!(Pipeline::new().process_traces(&mut treq, "billing-api"), 1);
@@ -231,6 +294,19 @@ mod tests {
         };
         assert_eq!(a.values, vec![s("a <email> b"), int(7)]);
         assert_eq!(span.events[0].attributes[0].value, Some(s("<email>")));
+        // Resource, scope and link attributes.
+        let rs = &treq.resource_spans[0];
+        assert_eq!(
+            rs.resource.as_ref().unwrap().attributes[0].value,
+            Some(s("<email>"))
+        );
+        let scope = rs.scope_spans[0].scope.as_ref().unwrap();
+        assert_eq!(scope.attributes[0].value, Some(s("<email>")));
+        assert_eq!(span.links[0].attributes[0].value, Some(s("<email>")));
+        // Free text: span name, status message, event name.
+        assert_eq!(span.name, "GET /users/<email>");
+        assert_eq!(span.status.as_ref().unwrap().message, "failed for <email>");
+        assert_eq!(span.events[0].name, "sent to <email>");
     }
 
     #[test]
@@ -256,15 +332,16 @@ mod tests {
         let mut req = request();
         Pipeline::new().process_logs(&mut req, "billing-api");
         let attrs = &req.resource_logs[0].resource.as_ref().unwrap().attributes;
-        assert_eq!(attrs.len(), 1);
-        assert_eq!(attrs[0].value, Some(s("billing-api")));
+        assert_eq!(attrs.len(), 2);
+        let project = attrs.iter().find(|kv| kv.key == PROJECT_KEY).unwrap();
+        assert_eq!(project.value, Some(s("billing-api")));
 
         let mut treq = trace_request();
         Pipeline::new().process_traces(&mut treq, "billing-api");
         let attrs = &treq.resource_spans[0].resource.as_ref().unwrap().attributes;
-        assert_eq!(attrs.len(), 1);
-        assert_eq!(attrs[0].key, PROJECT_KEY);
-        assert_eq!(attrs[0].value, Some(s("billing-api")));
+        assert_eq!(attrs.len(), 2);
+        assert_eq!(attrs[1].key, PROJECT_KEY);
+        assert_eq!(attrs[1].value, Some(s("billing-api")));
 
         // A client that sends two values must not keep either of them.
         let mut req = request();
