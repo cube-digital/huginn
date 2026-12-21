@@ -79,7 +79,8 @@ HUGINN_LOADGEN_TOKEN=dev-token cargo run --release --bin loadgen -- \
 - Memory is bounded in three places. Huginn buffers at most `max_in_flight` x `max_body_bytes` of request bodies (default 256 x 4 MiB). It decodes each body, so a decoded request can use more memory than its wire size. The export queue and the batch in flight hold at most `queue_max_bytes` of encoded data (default 64 MiB). The exporter adds one copy of a merged batch, up to `batch_max_bytes` (default 4 MiB). Set these values below the container memory limit.
 - A request with an unknown token gets 401 before Huginn reads the body.
 - Queued data is lost when Huginn restarts. Telemetry is best-effort.
-- Shutdown does not bound slow open connections. Huginn waits for every open connection before it drains the queue. One stalled client can delay the drain until the orchestrator sends SIGKILL.
+- The OTLP/HTTP port serves HTTP/1.1 only. OpenTelemetry SDKs use HTTP/1.1 for OTLP/HTTP by default. Huginn does not accept HTTP/2 on this port.
+- Shutdown waits at most 5 s for open connections. In-flight requests finish and idle keep-alive connections close. Then shutdown waits at most 5 s for the export queue. A client that stalls a request cannot delay shutdown past the first 5 s.
 - Only the resource attribute `huginn.project` is authoritative. A client can still set `huginn.project` on scope or record attributes.
 
 ## CI

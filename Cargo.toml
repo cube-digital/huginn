@@ -10,6 +10,8 @@ anyhow = "1.0.105"
 axum = "0.8.9"
 bytes = "1.12.2"
 hdrhistogram = "7.6.0"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["tokio", "server", "server-graceful", "service"] }
 opentelemetry-proto = { version = "0.33.1", features = ["gen-tonic-messages", "trace", "logs"] }
 prometheus-client = "0.26.0"
 prost = "0.14.6"

@@ -556,6 +556,8 @@ dependencies = [
  "bytes",
  "hdrhistogram",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "opentelemetry-proto",
  "prometheus-client",
  "prost",
