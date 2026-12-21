@@ -1,5 +1,6 @@
 //! Acceptance tests for the first slice. They use the router and a fake OTLP backend.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -190,6 +191,54 @@ async fn unknown_token_gets_401_and_wrong_content_type_gets_415() {
     // Body that does not decode.
     let resp = send(&h.app, post_logs(Some("tok-a"), PB, vec![0xff; 8])).await;
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+/// Writer that appends to a shared buffer. Used to capture tracing output.
+#[derive(Clone)]
+struct Capture(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Capture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// current_thread is explicit: `set_default` only covers this thread, so a
+// multi-threaded runtime would miss logs written on other worker threads.
+#[tokio::test(flavor = "current_thread")]
+async fn rejected_token_value_never_appears_in_the_logs() {
+    const MARKER: &str = "not-a-real-token-MARKER-7f3a";
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let sink = Capture(Arc::clone(&buf));
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || sink.clone())
+        .finish();
+    // The test runtime is current-thread, so this guard covers the whole request.
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let h = harness(false, 8, &[("a", "tok-a", 100, 100)]).await;
+    let resp = send(&h.app, post_logs(Some(MARKER), PB, logs_request(&["x"]))).await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+    // Prove the capture is live on this task, so an empty capture cannot make
+    // the absence check below pass vacuously.
+    tracing::warn!("capture-sentinel");
+    let captured = String::from_utf8_lossy(&buf.lock().unwrap()).into_owned();
+    assert!(
+        captured.contains("capture-sentinel"),
+        "log capture is not active on the request task"
+    );
+    assert!(
+        !captured.contains(MARKER),
+        "the rejected token value is in the logs: {captured}"
+    );
 }
 
 #[tokio::test]

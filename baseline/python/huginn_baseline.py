@@ -28,7 +28,7 @@ STATE = web.AppKey("state", object)
 PROTOBUF = "application/x-protobuf"
 PROJECT_KEY = "huginn.project"
 EMAIL = re.compile(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", re.IGNORECASE)
-MAX_ATTEMPTS, INITIAL_BACKOFF, MAX_BACKOFF, REQUEST_TIMEOUT = 5, 0.1, 5.0, 10.0
+MAX_ATTEMPTS, INITIAL_BACKOFF, MAX_BACKOFF = 5, 0.1, 5.0
 DRAIN_SECONDS = 5.0
 READY_BELOW = 0.9
 
@@ -45,6 +45,10 @@ def load_config(path):
     with open(path, "rb") as f:
         raw = tomllib.load(f)
     exp = raw["exporter"]
+    # Same key, default and validation as Huginn's config::parse.
+    timeout_ms = exp.get("request_timeout_ms", 10000)
+    if timeout_ms <= 0:
+        raise SystemExit("exporter.request_timeout_ms must be above 0")
     return {
         "listen": raw["listen"],
         "max_body_bytes": raw["max_body_bytes"],
@@ -56,6 +60,7 @@ def load_config(path):
         "batch_max_requests": max(exp["batch_max_requests"], 1),
         "batch_max_wait": exp["batch_max_wait_ms"] / 1000.0,
         "batch_max_bytes": max(exp.get("batch_max_bytes", 4 * 1024 * 1024), 1),
+        "request_timeout": timeout_ms / 1000.0,
         "tenants": raw.get("tenant", []),
     }
 
@@ -223,7 +228,7 @@ class Exporter:
 
     def start(self):
         self.session = aiohttp.ClientSession(
-            timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
+            timeout=aiohttp.ClientTimeout(total=self.cfg["request_timeout"])
         )
         self.task = asyncio.create_task(self._run())
 

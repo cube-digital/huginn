@@ -358,4 +358,44 @@ mod tests {
         assert_eq!(projects[0].value, Some(s("billing-api")));
         assert!(attrs.iter().any(|kv| kv.key == "other"));
     }
+
+    #[test]
+    fn upper_and_mixed_case_emails_are_redacted_in_logs_and_spans() {
+        let p = Pipeline::new();
+        let mut logs = ExportLogsServiceRequest {
+            resource_logs: vec![ResourceLogs {
+                scope_logs: vec![ScopeLogs {
+                    log_records: vec![LogRecord {
+                        body: Some(s("mail ALICE@EXAMPLE.COM and Bob.Smith@Corp.Io now")),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        p.process_logs(&mut logs, "billing-api");
+        let rec = &logs.resource_logs[0].scope_logs[0].log_records[0];
+        assert_eq!(rec.body, Some(s("mail <email> and <email> now")));
+
+        let mut traces = ExportTraceServiceRequest {
+            resource_spans: vec![ResourceSpans {
+                scope_spans: vec![ScopeSpans {
+                    spans: vec![Span {
+                        attributes: vec![
+                            kv("upper", s("ALICE@EXAMPLE.COM")),
+                            kv("mixed", s("Bob.Smith@Corp.Io")),
+                        ],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+        };
+        p.process_traces(&mut traces, "billing-api");
+        let span = &traces.resource_spans[0].scope_spans[0].spans[0];
+        assert_eq!(span.attributes[0].value, Some(s("<email>")));
+        assert_eq!(span.attributes[1].value, Some(s("<email>")));
+    }
 }

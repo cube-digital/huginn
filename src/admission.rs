@@ -105,4 +105,18 @@ mod tests {
         assert!(a.try_acquire(id, 25, t0 + Duration::from_secs(2)));
         assert!(!a.try_acquire(id, 1, t0 + Duration::from_secs(2)));
     }
+
+    #[test]
+    fn long_idle_tenant_can_take_at_most_burst_records() {
+        let a = Admission::new(&[(10, 20)]);
+        let t0 = Instant::now();
+        let id = TenantId(0);
+        assert!(a.try_acquire(id, 1, t0));
+        // One hour of refill at 10 records per second would give 36000 tokens.
+        let later = t0 + Duration::from_secs(3600);
+        for _ in 0..20 {
+            assert!(a.try_acquire(id, 1, later));
+        }
+        assert!(!a.try_acquire(id, 1, later), "more than burst after idle");
+    }
 }
