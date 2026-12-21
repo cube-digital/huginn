@@ -10,6 +10,9 @@ use axum::routing::get;
 use huginn::config;
 use huginn::export::{self, ExportMetrics};
 use huginn::server::{self, AppState};
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
+use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
+use prost::Message;
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
@@ -130,6 +133,73 @@ async fn request_that_never_completes_does_not_block_past_drain_timeout() {
         .expect("serve must return after drain_timeout")
         .unwrap();
     stuck.abort();
+}
+
+/// Starts the real Huginn router with one tenant `a` (token `tok-a`) on `serve`.
+async fn start_huginn(max_body_bytes: usize, burst: u32) -> (Running, export::ExportTask) {
+    let cfg = config::parse(&format!(
+        "listen = \"127.0.0.1:0\"\nmax_body_bytes = {max_body_bytes}\nqueue_capacity = 4\n\
+         [exporter]\nendpoint = \"http://127.0.0.1:1\"\n\
+         batch_max_requests = 1\nbatch_max_wait_ms = 10\n\
+         [[tenant]]\nname = \"a\"\ntoken_env = \"T\"\n\
+         records_per_second = 1\nburst = {burst}\n"
+    ))
+    .unwrap();
+    let tokens = vec![("a".to_string(), "tok-a".to_string())];
+    let metrics = ExportMetrics::new();
+    let (handle, task) = export::spawn(
+        &cfg.exporter,
+        vec![],
+        cfg.queue_capacity,
+        cfg.queue_max_bytes,
+        metrics.clone(),
+    );
+    let router = server::router(AppState::new(&cfg, tokens, handle, metrics));
+    (start(router, WAIT).await, task)
+}
+
+async fn post_logs(addr: SocketAddr, body: Vec<u8>) -> reqwest::Response {
+    reqwest::Client::new()
+        .post(format!("http://{addr}/v1/logs"))
+        .header("x-huginn-token", "tok-a")
+        .header("content-type", "application/x-protobuf")
+        .body(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+fn one_log_record() -> Vec<u8> {
+    ExportLogsServiceRequest {
+        resource_logs: vec![ResourceLogs {
+            scope_logs: vec![ScopeLogs {
+                log_records: vec![LogRecord::default()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+    }
+    .encode_to_vec()
+}
+
+#[tokio::test]
+async fn oversized_body_gets_413_through_serve() {
+    let (run, _task) = start_huginn(1024, 10).await;
+    let response = post_logs(run.addr, vec![0; 4096]).await;
+    assert_eq!(response.status(), 413);
+    run.stop.send(()).unwrap();
+    run.server.await.unwrap();
+}
+
+#[tokio::test]
+async fn tenant_over_quota_gets_429_with_retry_after_through_serve() {
+    let (run, _task) = start_huginn(65536, 1).await;
+    assert_eq!(post_logs(run.addr, one_log_record()).await.status(), 200);
+    let response = post_logs(run.addr, one_log_record()).await;
+    assert_eq!(response.status(), 429);
+    assert_eq!(response.headers()["retry-after"], "5");
+    run.stop.send(()).unwrap();
+    run.server.await.unwrap();
 }
 
 #[tokio::test]

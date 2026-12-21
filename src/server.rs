@@ -137,7 +137,6 @@ impl AppState {
     }
 }
 
-/// Builds the HTTP router.
 /// Serves `router` on `listener` over HTTP/1.1 only, until `shutdown` completes.
 ///
 /// HTTP/1-only serving costs less memory per idle connection than axum's
@@ -195,6 +194,7 @@ pub async fn serve(
     }
 }
 
+/// Builds the HTTP router.
 pub fn router(state: AppState) -> Router {
     let limit = state.0.max_body_bytes;
     Router::new()
