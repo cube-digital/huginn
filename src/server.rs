@@ -1,7 +1,7 @@
 //! HTTP server: OTLP ingest, metrics and health endpoints.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::Body;
@@ -138,6 +138,63 @@ impl AppState {
 }
 
 /// Builds the HTTP router.
+/// Serves `router` on `listener` over HTTP/1.1 only, until `shutdown` completes.
+///
+/// HTTP/1-only serving costs less memory per idle connection than axum's
+/// protocol auto-detection (design decision D6). After `shutdown`, the server
+/// stops accepting, lets in-flight requests finish, and closes idle keep-alive
+/// connections. It waits at most `drain_timeout`, then returns even if
+/// connections remain.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    shutdown: impl Future<Output = ()>,
+    drain_timeout: Duration,
+) {
+    use hyper_util::rt::TokioIo;
+    use hyper_util::server::graceful::GracefulShutdown;
+    use hyper_util::service::TowerToHyperService;
+
+    let graceful = GracefulShutdown::new();
+    tokio::pin!(shutdown);
+    loop {
+        let stream = tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _peer)) => stream,
+                Err(e) => {
+                    // For example EMFILE. Keep serving. The pause prevents a hot loop.
+                    tracing::warn!(error = %e, "accept failed");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            },
+            () = &mut shutdown => break,
+        };
+        let conn = hyper::server::conn::http1::Builder::new()
+            .max_buf_size(8192)
+            .serve_connection(
+                TokioIo::new(stream),
+                TowerToHyperService::new(router.clone()),
+            );
+        // `watch` subscribes now, so a shutdown that starts later reaches this connection.
+        let conn = graceful.watch(conn);
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+    }
+    drop(listener);
+    let open = graceful.count();
+    if tokio::time::timeout(drain_timeout, graceful.shutdown())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            abandoned = open,
+            "drain timeout; abandoning open connections"
+        );
+    }
+}
+
 pub fn router(state: AppState) -> Router {
     let limit = state.0.max_body_bytes;
     Router::new()

@@ -36,10 +36,13 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on {}", cfg.listen))?;
     tracing::info!(listen = %cfg.listen, tenants = cfg.tenants.len(), "huginn started");
-    axum::serve(listener, server::router(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server error")?;
+    server::serve(
+        listener,
+        server::router(state),
+        shutdown_signal(),
+        Duration::from_secs(5),
+    )
+    .await;
 
     tracing::info!("draining export queue");
     task.shutdown(Duration::from_secs(5)).await;
