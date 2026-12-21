@@ -37,3 +37,12 @@ Compare the two `summary.txt` files. Raise the rate until a gateway returns 429 
 - `loadgen`, the gateway and the nullsink share one machine. They compete for CPU and memory bandwidth. Treat the results as relative, not absolute.
 - `ps` `%cpu` differs between macOS (decaying recent average) and Linux (average since process start). Compare runs on the same operating system only.
 - Short runs measure start-up effects. Use a duration of 30 seconds or more for comparisons.
+
+## More tools
+
+- `bench/sweep.sh <gateway> <duration> <records> <connections> <label> <rate>...` runs `run.sh` at several rates and appends one CSV row per run to `bench/results/sweep-<label>.csv`. Environment passes through to the gateway, for example `TOKIO_WORKER_THREADS=2`.
+- `bench/connections.sh <gateway> <count>...` holds N idle keep-alive connections (with `bench/hold_connections.py`) and records the gateway's memory. On macOS it uses the physical footprint from `vmmap`, not RSS.
+- `bench/coldstart.sh [runs]` measures launch-to-healthy time for the native process and the container image of each gateway. It needs `huginn:bench` and `huginn-baseline:bench` (built from `Dockerfile` and `bench/baseline.Dockerfile`).
+- `run.sh` now also reports `gateway_cpu_pct` (cumulative CPU time over wall time) and `loadgen_cpu_pct`, so a saturated load generator is visible.
+
+Results of the first round: [RESULTS.md](RESULTS.md). Raw data: `bench/data/`.

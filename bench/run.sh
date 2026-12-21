@@ -152,13 +152,22 @@ T0=$(date +%s)
 ) &
 SAMPLER_PID=$!
 
+# Cumulative CPU seconds of a process (ps "time" is [[HH:]MM:]SS[.ss] on macOS and Linux).
+cpu_seconds() {
+  ps -o time= -p "$1" 2>/dev/null | awk -F: '{ s = 0; for (i = 1; i <= NF; i++) s = s * 60 + $i; printf "%.2f", s }'
+}
+GW_CPU0=$(cpu_seconds "$GW_PID")
+
 echo "== loadgen =="
 LG_ARGS=(--url "http://127.0.0.1:${GATEWAY_PORT}/v1/logs"
   --rate "$RATE" --duration "$DURATION" --out "$OUT/latency.csv")
 [ -z "$RECORDS" ] || LG_ARGS+=(--records "$RECORDS")
 [ -z "$CONNECTIONS" ] || LG_ARGS+=(--connections "$CONNECTIONS")
 LG_STATUS=0
-target/release/loadgen "${LG_ARGS[@]}" >"$OUT/loadgen.txt" 2>&1 || LG_STATUS=$?
+# /usr/bin/time -p reports the loadgen's own CPU, so a saturated load generator is visible.
+/usr/bin/time -p bash -c '"$@" >"$0" 2>&1' "$OUT/loadgen.txt" target/release/loadgen "${LG_ARGS[@]}" \
+  2>"$OUT/loadgen.time" || LG_STATUS=$?
+GW_CPU1=$(cpu_seconds "$GW_PID")
 cat "$OUT/loadgen.txt"
 
 # Let the gateway drain its queue, then take a final sample.
@@ -185,6 +194,13 @@ SINK_STATS=$(curl -fsS "http://127.0.0.1:${SINK_PORT}/stats" || echo "unavailabl
       if (n == 0) { print "no samples"; exit }
       printf "peak_rss_mib: %.1f\nfinal_rss_mib: %.1f\nmean_cpu_pct: %.1f\nsamples: %d\n", peak / 1024, last / 1024, cpu / n, n
     }' "$OUT/resources.csv"
+  awk -v c0="$GW_CPU0" -v c1="$GW_CPU1" '$1 == "real" { r = $2 } $1 == "user" { u = $2 } $1 == "sys" { y = $2 }
+    END {
+      if (r > 0) {
+        printf "gateway_cpu_pct: %.1f\n", (c1 - c0) * 100 / r
+        printf "loadgen_cpu_pct: %.1f\n", (u + y) * 100 / r
+      }
+    }' "$OUT/loadgen.time"
   echo "--- nullsink ---"
   echo "$SINK_STATS"
 } >"$OUT/summary.txt"

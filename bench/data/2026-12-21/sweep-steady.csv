@@ -1,0 +1,4 @@
+label,gateway,rate,duration,records,connections,requests,ok,non_ok,p50_us,p99_us,p999_us,max_us,peak_rss_mib,gateway_cpu_pct,loadgen_cpu_pct
+steady,baseline,4000,120,50,256,480000,480000,0,1657,6827,37375,96767,54.7,60.9,14.9
+steady,huginn,4000,120,50,256,480000,480000,0,1305,2593,12543,44351,18.3,53.4,40.5
+steady,huginn,40000,120,50,256,4800000,4794940,5060,1590,9703,45983,140415,23.8,218.5,164.7

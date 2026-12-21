@@ -1,0 +1,4 @@
+label,gateway,rate,duration,records,connections,requests,ok,non_ok,p50_us,p99_us,p999_us,max_us,peak_rss_mib,gateway_cpu_pct,loadgen_cpu_pct
+threads-4,huginn,30000,20,50,256,600000,600000,0,1539,4611,14367,23503,24.7,178.7,122.3
+threads-4,huginn,45000,20,50,256,900000,900000,0,1515,2905,6947,12391,22.0,209.2,173.6
+threads-4,huginn,60000,20,50,256,1200000,1192036,7964,1617,35551,75583,85887,28.1,231.5,200.1
