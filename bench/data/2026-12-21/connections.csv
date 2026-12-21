@@ -1,0 +1,7 @@
+gateway,connections,footprint_mib,delta_mib,kib_per_connection
+huginn,0,2.7,0,0
+huginn,1000,34.5,31.8,32.6
+huginn,10000,296.6,293.9,30.1
+baseline,0,36.7,0,0
+baseline,1000,43.2,6.5,6.7
+baseline,10000,129.0,92.3,9.5

@@ -1,0 +1,13 @@
+gateway,connections,footprint_mib,delta_mib,kib_per_connection
+huginn,0,3.0,0,0
+huginn,1000,34.4,31.4,32.2
+huginn,10000,318.4,315.4,32.3
+huginn,0,2.7,0,0
+huginn,1000,21.7,19.0,19.5
+huginn,10000,182.9,180.2,18.5
+huginn,0,4.0,0,0
+huginn,1000,36.0,32.0,32.8
+huginn,10000,319.9,315.9,32.3
+huginn,0,4.0,0,0
+huginn,1000,22.8,18.8,19.3
+huginn,10000,188.3,184.3,18.9

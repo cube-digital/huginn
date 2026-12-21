@@ -1,0 +1,4 @@
+label,gateway,rate,duration,records,connections,requests,ok,non_ok,p50_us,p99_us,p999_us,max_us,peak_rss_mib,gateway_cpu_pct,loadgen_cpu_pct
+heavy-t1,huginn,3000,20,500,256,60000,60000,0,1588,2697,6895,16255,20.2,54.8,11.2
+heavy-t1,huginn,5000,20,500,256,100000,100000,0,1578,106367,142079,156799,36.6,61.4,12.5
+heavy-t1,huginn,7000,20,500,256,140000,140000,0,1945,1122303,1161215,1188863,33.2,72.0,15.5

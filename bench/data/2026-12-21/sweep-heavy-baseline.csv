@@ -1,0 +1,4 @@
+label,gateway,rate,duration,records,connections,requests,ok,non_ok,p50_us,p99_us,p999_us,max_us,peak_rss_mib,gateway_cpu_pct,loadgen_cpu_pct
+heavy-baseline,baseline,400,20,500,256,8000,8000,0,2509,3343,4013,8623,59.1,50.9,3.0
+heavy-baseline,baseline,700,20,500,256,14000,14000,0,2091,3127,10151,18559,63.6,64.1,4.1
+heavy-baseline,baseline,1000,20,500,256,20000,20000,0,2331,20623,60639,71295,55.9,82.2,4.9
