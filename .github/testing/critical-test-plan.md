@@ -27,7 +27,7 @@ Phase 0 summary. Stack: Rust 2024, tokio, axum, prost, reqwest. Test conventions
 | Batching: signal separation and time flush | `src/export.rs` | `export::merged_batch_stops_at_batch_max_bytes_and_stays_valid`; added 2026-12-07: logs and traces never merged into one request; a lone request flushes after `batch_max_wait_ms` | covered |
 | Shutdown drain | `src/export.rs`, `src/main.rs` | added 2026-12-07: queued batches delivered on shutdown; shutdown returns within the deadline when the backend hangs | covered |
 | Admission oversized-batch rule | `src/admission.rs` | `admission::bucket_refills_over_time`; added 2026-12-07: a batch larger than `burst` is admitted only when the bucket is full | covered |
-| Config defaults and parsing | `src/config.rs` | `config::example_config_parses`; `config::config_without_the_memory_keys_uses_defaults`; `config::header_values_are_percent_decoded` | covered |
+| Config defaults and parsing | `src/config.rs` | `config::example_config_parses`; `config::config_without_the_memory_keys_uses_defaults`; `config::header_values_are_percent_decoded`; `config::zero_request_timeout_is_rejected_naming_the_key` | covered |
 | Metrics | `src/server.rs` | `ingest::metrics_show_per_tenant_counts` | covered |
 
 Tier 3 (smoke only): `loadgen` argument parsing is covered; `nullsink` and `bench/run.sh` are benchmark tools exercised by running `bench/run.sh`.
@@ -38,7 +38,7 @@ Tier 3 (smoke only): `loadgen` argument parsing is covered; `nullsink` and `benc
 - `burst = 0` makes a tenant's bucket admit only when "full" at zero tokens, which admits every request (no limit). Behavior question for the team, not a test gap.
 - Process-level SIGTERM handling in `src/main.rs` is not tested end to end; the drain logic it calls is (after QA).
 - Memory under sustained load (RSS) is a measurement, not a test: covered by `bench/run.sh` soak runs, not by CI.
-- Python baseline (`baseline/python/`) has its own 5 tests; it is a benchmark comparison, not production code.
+- Python baseline (`baseline/python/`) has its own 8 tests; it is a benchmark comparison, not production code.
 
 ## Human-Confirmed TODOs
 
