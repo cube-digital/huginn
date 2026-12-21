@@ -38,7 +38,7 @@ export HUGINN_TOKEN_BILLING_API
 target/release/nullsink --listen "127.0.0.1:${SINK_PORT}" >/dev/null 2>&1 &
 SINK_PID=$!
 if [ "$GATEWAY" = huginn ]; then
-  target/release/huginn >/dev/null 2>&1 &
+  "${HUGINN_BIN:-target/release/huginn}" >/dev/null 2>&1 &
 else
   baseline/python/.venv/bin/python baseline/python/huginn_baseline.py >/dev/null 2>&1 &
 fi

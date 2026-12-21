@@ -93,10 +93,32 @@ Cold start is launch until `/healthz` returns 200, and includes about 20 ms of m
 
 ## Findings and follow-ups
 
-1. **Huginn uses 3× more memory per idle connection than the baseline.** The likely cause is the HTTP server configuration, not Rust: axum's default server (HTTP/1 + HTTP/2 auto-detection, default per-connection buffers) and the system allocator. Experiment: HTTP/1-only server, smaller read buffer, a different allocator, then re-measure.
+1. **Huginn uses 3× more memory per idle connection than the baseline.** The cause is the HTTP server configuration, not the allocator: see the experiment below. Serving HTTP/1 only cuts it from 32 to 18.5 KiB per connection.
 2. **More Huginn threads cost more CPU at the same rate.** At 40,000 req/s, Huginn with 1 thread used 73 % CPU and the load generator 52 %; with 10 threads, 219 % and 165 %. Cross-thread wake-ups on a shared machine are the likely cause. Worth checking on a dedicated host before choosing a production thread count.
 3. **The load generator is the limit above about 60,000 req/s on one machine.** Overload at 2× and the scaling curve need a separate load machine.
 4. **Python is closer per core than expected** (at least 5×, not 10×+), because its hot paths (protobuf decode/encode, regex) run in C. Huginn's advantage here comes from using all cores, its tail latency and its overload behavior more than from raw per-core speed.
+
+## Experiment: memory per idle connection (follow-up to finding 1)
+
+Branch `exp/conn-memory` (not merged) adds two switches: `HUGINN_EXP_SERVER=http1` serves with hyper's HTTP/1-only connection builder (`max_buf_size(8192)`, the minimum) instead of `axum::serve` (HTTP/1 + HTTP/2 auto-detection), and the cargo feature `mimalloc` swaps the allocator. Same method as section 5. Data: [`connections-experiment.csv`](data/2026-12-21/connections-experiment.csv).
+
+| Allocator | Server | 1,000 connections | 10,000 connections | Per connection |
+|---|---|---|---|---|
+| system | axum default (auto HTTP/1 + HTTP/2) | 34.4 MiB | 318.4 MiB | 32.3 KiB |
+| system | hyper HTTP/1 only | 21.7 MiB | 182.9 MiB | **18.5 KiB** |
+| mimalloc | axum default | 36.0 MiB | 319.9 MiB | 32.3 KiB |
+| mimalloc | hyper HTTP/1 only | 22.8 MiB | 188.3 MiB | 18.9 KiB |
+
+- The allocator makes no difference. The HTTP/1+HTTP/2 auto builder costs about 14 KiB per connection.
+- HTTP/1 only is still about 2× the baseline's 9.5 KiB. What remains is hyper's per-connection read and write buffers (about 8 KiB each, kept while idle; hyper does not allow a read buffer below 8 KiB). Python's asyncio holds no buffer between requests. Going lower would mean working around hyper.
+- No throughput cost. 20 s runs at 50 records per request:
+
+| Server | 40,000 req/s: p99 / rejected | 60,000 req/s: p99 / rejected | Peak memory at 60,000 |
+|---|---|---|---|
+| axum default | 3.8 ms / 0 | 3.5 ms / 1,045 | 26.3 MiB |
+| HTTP/1 only | 3.4 ms / 0 | 3.2 ms / 0 | 24.1 MiB |
+
+Trade-off: HTTP/1 only drops HTTP/2 on the OTLP/HTTP port. OpenTelemetry SDKs send OTLP/HTTP over HTTP/1.1 by default; OTLP/gRPC (HTTP/2) is a separate future listener (design decision D2), so nothing in use today needs HTTP/2 on this port. A production change also needs graceful shutdown that drains open connections (`hyper-util`'s `GracefulShutdown`), which the experiment does not implement.
 
 ## Reproduce
 
